@@ -123,7 +123,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.show()?;
 
     #[cfg(windows)]
-    let _desk = setup_desktop(&ui);
+    let desk: Rc<RefCell<Option<slint::Timer>>> = Rc::new(RefCell::new(None));
+    #[cfg(windows)]
+    {
+        let weak = ui.as_weak();
+        let desk = desk.clone();
+        slint::Timer::single_shot(Duration::from_millis(150), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            use slint::winit_030::WinitWindowAccessor;
+            use slint::winit_030::winit::platform::windows::WindowExtWindows;
+            ui.window().with_winit_window(|w| w.set_skip_taskbar(true));
+            let wa = win::work_area();
+            let size = ui.window().size();
+            let gap = (12.0 * ui.window().scale_factor()).round() as i32;
+            ui.window().set_position(slint::PhysicalPosition::new(wa.right - size.width as i32 - gap, wa.top + gap));
+            *desk.borrow_mut() = setup_desktop(&ui);
+        });
+    }
 
     slint::run_event_loop()?;
     Ok(())
@@ -159,8 +175,7 @@ fn hwnd_of(ui: &NextWidget) -> Option<windows::Win32::Foundation::HWND> {
 #[cfg(windows)]
 fn setup_desktop(ui: &NextWidget) -> Option<slint::Timer> {
     let hwnd = hwnd_of(ui)?;
-    let width = (320.0 * ui.window().scale_factor()).round() as i32;
-    win::setup_widget(hwnd, width);
+    win::setup_widget(hwnd);
     ui.on_start_drag(move || win::start_drag(hwnd));
 
     let last = std::cell::Cell::new(windows::Win32::Foundation::HWND::default());

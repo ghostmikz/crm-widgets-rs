@@ -74,22 +74,22 @@ pub fn place_above(h: HWND, desk: HWND) {
     }
 }
 
-pub fn setup_widget(h: HWND, width_px: i32) {
+pub fn work_area() -> RECT {
+    let mut wa = RECT::default();
+    unsafe { let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
+    wa
+}
+
+pub fn setup_widget(h: HWND) {
     unsafe {
         let pref = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as _, std::mem::size_of_val(&pref) as u32);
-        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-        SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW.0 as isize);
         let p = progman();
         if !p.0.is_null() {
             SetWindowLongPtrW(h, GWLP_HWNDPARENT, p.0 as isize);
         }
-        let mut wa = RECT::default();
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-        let _ = ShowWindow(h, SW_HIDE);
-        let _ = SetWindowPos(h, Some(HWND_BOTTOM), wa.right - width_px - 12, wa.top + 12, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
     }
+    send_to_bottom(h);
 }
 
 pub fn start_drag(h: HWND) {
