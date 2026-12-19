@@ -87,13 +87,11 @@ pub fn build(p: &Prefs, startup_on: bool) -> Option<Tray> {
         &MenuItem::with_id("rename", crate::tr!("Зорилтын нэр өөрчлөх…", "Rename goals…"), true, None),
         &MenuItem::with_id("exit", crate::tr!("Гарах", "Exit"), true, None),
     ]);
-    let icon = TrayIconBuilder::new()
-        .with_menu(Box::new(menu.clone()))
-        .with_menu_on_left_click(false)
-        .with_tooltip("CRM")
-        .with_icon(draw(0, 0, Status::Idle, 0xFF1F5FD6))
-        .build()
-        .ok()?;
+    let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_menu_on_left_click(false).with_tooltip("CRM");
+    if let Some(i) = app_icon() {
+        builder = builder.with_icon(i);
+    }
+    let icon = builder.build().ok()?;
     Some(Tray { icon, menu, widgets, every, themes, langs, opacity, layers, sizes, lock, done, alerts, startup, last_sig: String::new() })
 }
 
@@ -117,38 +115,11 @@ impl Tray {
             return;
         }
         self.last_sig = sig;
-        let _ = self.icon.set_icon(Some(draw(done, total, status, accent)));
         let _ = self.icon.set_tooltip(Some(tip));
     }
 }
 
-fn draw(done: usize, total: usize, status: Status, accent: u32) -> Icon {
-    const N: usize = 32;
-    let mut px = vec![0u8; N * N * 4];
-    let frac = if total > 0 { done as f64 / total as f64 } else { 0.0 };
-    let dot = match status {
-        Status::Ok => [61, 214, 140],
-        Status::Offline => [255, 107, 107],
-        Status::Idle => [180, 180, 180],
-    };
-    for y in 0..N {
-        for x in 0..N {
-            let (dx, dy) = (x as f64 + 0.5 - 16.0, y as f64 + 0.5 - 16.0);
-            let r = (dx * dx + dy * dy).sqrt();
-            let mut c = [0u8, 0, 0, 0];
-            if r <= 15.0 {
-                c = [(accent >> 16) as u8, (accent >> 8) as u8, accent as u8, 255];
-            }
-            if (r - 9.0).abs() <= 2.0 {
-                let ang = (dx.atan2(-dy) / (2.0 * std::f64::consts::PI) + 1.0) % 1.0;
-                c = if ang < frac { [255, 255, 255, 255] } else { [((accent >> 16) as u8 / 2).saturating_add(110), ((accent >> 8) as u8 / 2).saturating_add(110), (accent as u8 / 2).saturating_add(110), 255] };
-            }
-            if r <= 3.0 {
-                c = [dot[0], dot[1], dot[2], 255];
-            }
-            let i = (y * N + x) * 4;
-            px[i..i + 4].copy_from_slice(&c);
-        }
-    }
-    Icon::from_rgba(px, N as u32, N as u32).expect("icon")
+/// The app's icon (assets/app.ico, built into the exe as resource 1).
+fn app_icon() -> Option<Icon> {
+    Icon::from_resource(1, Some((32, 32))).ok()
 }

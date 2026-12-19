@@ -319,6 +319,7 @@ component Chip inherits Rectangle {
 
 component Card inherits Window {
     no-frame: true;
+    icon: @image-url("../assets/icon-64.png");
     width: 320px;
     // The app sets the height (animated). Without these, Slint makes the window's
     // minimum the content's height and Windows jumps to it for a frame on expand.
@@ -807,6 +808,7 @@ export component PulseWidget inherits Card {
 
 export component KeyDialog inherits Window {
     title: Lang.t("CRM виджет: CRM түлхүүр", "CRM widgets: CRM key");
+    icon: @image-url("../assets/icon-64.png");
     width: 440px;
     background: #FFFFFF;
     default-font-family: "Segoe UI";
@@ -852,6 +854,7 @@ component Tip inherits HorizontalLayout {
 
 export component Welcome inherits Window {
     title: Lang.t("CRM виджет", "CRM widgets");
+    icon: @image-url("../assets/icon-64.png");
     width: 460px;
     background: #FFFFFF;
     default-font-family: "Segoe UI";
