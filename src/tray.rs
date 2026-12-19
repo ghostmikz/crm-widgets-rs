@@ -5,6 +5,7 @@ use crate::prefs::Prefs;
 
 pub const EVERY: [u64; 4] = [2, 5, 10, 15];
 pub const OPACITY: [u8; 3] = [100, 90, 75];
+pub const SIZES: [u8; 3] = [85, 100, 120];
 pub const LAYERS: [&str; 3] = ["desktop", "normal", "top"];
 
 pub fn names() -> [String; 5] {
@@ -26,6 +27,7 @@ pub struct Tray {
     pub langs: Vec<CheckMenuItem>,
     pub opacity: Vec<CheckMenuItem>,
     pub layers: Vec<CheckMenuItem>,
+    pub sizes: Vec<CheckMenuItem>,
     pub lock: CheckMenuItem,
     pub done: CheckMenuItem,
     pub alerts: CheckMenuItem,
@@ -54,6 +56,8 @@ pub fn build(p: &Prefs, startup_on: bool) -> Option<Tray> {
     let opacity: Vec<CheckMenuItem> = OPACITY.iter().map(|o| CheckMenuItem::with_id(format!("opacity:{o}"), format!("{o}%"), true, p.opacity == *o, None)).collect();
     let layer_names = [crate::tr!("Ширээний дэлгэц дээр (цонхны ард)", "On the desktop (behind windows)"), crate::tr!("Энгийн цонх", "Normal window"), crate::tr!("Үргэлж дээр", "Always on top")];
     let layers: Vec<CheckMenuItem> = LAYERS.iter().enumerate().map(|(k, l)| CheckMenuItem::with_id(format!("layer:{l}"), &layer_names[k], true, p.layer == *l, None)).collect();
+    let size_names = [crate::tr!("Жижиг", "Small"), crate::tr!("Дунд", "Normal"), crate::tr!("Том", "Large")];
+    let sizes: Vec<CheckMenuItem> = SIZES.iter().enumerate().map(|(k, s)| CheckMenuItem::with_id(format!("size:{s}"), &size_names[k], true, p.size == *s, None)).collect();
     let lock = CheckMenuItem::with_id("lock", crate::tr!("Байрлал түгжих", "Lock position"), true, p.locked, None);
     let done = CheckMenuItem::with_id("done", crate::tr!("Дууссан зорилт харуулах", "Show done goals"), true, p.show_done, None);
     let alerts = CheckMenuItem::with_id("alerts", crate::tr!("Мэдэгдэл гаргах", "Pop-up alerts"), true, p.alerts, None);
@@ -65,6 +69,7 @@ pub fn build(p: &Prefs, startup_on: bool) -> Option<Tray> {
         &MenuItem::with_id("arrange", crate::tr!("Виджетүүдийг цэгцлэх", "Arrange widgets"), true, None),
         &PredefinedMenuItem::separator(),
         &sub(crate::tr!("Загвар", "Theme"), &themes),
+        &sub(crate::tr!("Хэмжээ", "Size"), &sizes),
         &sub(crate::tr!("Тунгалаг", "Opacity"), &opacity),
         &sub(crate::tr!("Байршил", "Layer"), &layers),
         &sub("Хэл / Language".into(), &langs),
@@ -89,7 +94,7 @@ pub fn build(p: &Prefs, startup_on: bool) -> Option<Tray> {
         .with_icon(draw(0, 0, Status::Idle, 0xFF1F5FD6))
         .build()
         .ok()?;
-    Some(Tray { icon, menu, widgets, every, themes, langs, opacity, layers, lock, done, alerts, startup, last_sig: String::new() })
+    Some(Tray { icon, menu, widgets, every, themes, langs, opacity, layers, sizes, lock, done, alerts, startup, last_sig: String::new() })
 }
 
 pub fn check_group(items: &[CheckMenuItem], prefix: &str, value: &str) {

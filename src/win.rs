@@ -89,6 +89,7 @@ pub fn setup_widget(h: HWND) {
             SetWindowLongPtrW(h, GWLP_HWNDPARENT, p.0 as isize);
         }
     }
+    add_shadow(h);
     send_to_bottom(h);
 }
 
@@ -173,4 +174,23 @@ pub fn set_opacity(h: HWND, pct: u8) {
 
 pub fn set_topmost(h: HWND, on: bool) {
     unsafe { let _ = SetWindowPos(h, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, NO_MOVE); }
+}
+
+pub fn add_shadow(h: HWND) {
+    use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DWMNCRP_ENABLED, DWMWA_NCRENDERING_POLICY};
+    use windows::Win32::UI::Controls::MARGINS;
+    unsafe {
+        let policy = DWMNCRP_ENABLED;
+        let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &policy as *const _ as _, std::mem::size_of_val(&policy) as u32);
+        let m = MARGINS { cxLeftWidth: 1, cxRightWidth: 1, cyTopHeight: 1, cyBottomHeight: 1 };
+        let _ = DwmExtendFrameIntoClientArea(h, &m);
+    }
+}
+
+pub fn system_scale() -> f32 {
+    use windows::Win32::UI::HiDpi::{GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        GetDpiForSystem() as f32 / 96.0
+    }
 }

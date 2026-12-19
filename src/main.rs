@@ -117,8 +117,8 @@ fn ui() -> Option<Rc<Ui>> {
 
 fn error_text(e: &crm::CrmError) -> String {
     match e {
-        crm::CrmError::Key => "CRM түлхүүрийг хүлээж авсангүй.".into(),
-        crm::CrmError::Net(_) => "CRM-д холбогдож чадсангүй. Сүлжээ эсвэл VPN-ээ шалгана уу.".into(),
+        crm::CrmError::Key => tr!("CRM түлхүүрийг хүлээж авсангүй. Цэс > CRM түлхүүр.", "The CRM rejected the key. Menu > CRM key."),
+        crm::CrmError::Net(_) => tr!("CRM-д холбогдож чадсангүй. Сүлжээ эсвэл VPN-ээ шалгана уу.", "Can't reach the CRM. Check the network or VPN."),
         crm::CrmError::Other(m) => m.clone(),
     }
 }
@@ -131,18 +131,18 @@ fn render(u: &Ui) {
         let stale_for = |i: usize| -> SharedString {
             if s.error.is_some() {
                 return match s.last_ok {
-                    Some(t) => format!("Холболтгүй · {}-ны мэдээлэл", t.format("%H:%M")).into(),
+                    Some(t) => tr!("Холболтгүй · {}-ны мэдээлэл", "Offline · data from {}", t.format("%H:%M")).into(),
                     None => SharedString::new(),
                 };
             }
             if KEYS[i].iter().any(|k| s.failed.contains_key(k)) {
-                return "Бүрэн шинэчлэгдээгүй".into();
+                return tr!("Бүрэн шинэчлэгдээгүй", "Not fully updated").into();
             }
             SharedString::new()
         };
         let msg: SharedString = match (&s.error, s.last_ok) {
             (Some(e), None) => e.clone().into(),
-            _ => "CRM-ээс уншиж байна…".into(),
+            _ => tr!("CRM-ээс уншиж байна…", "Loading from the CRM…").into(),
         };
         let live = s.error.is_none();
         macro_rules! common {
@@ -204,6 +204,7 @@ fn on_msg(m: Msg) {
                 s.error = None;
             }
             Msg::Done(Err(e)) => {
+                log(&format!("refresh: {e}"));
                 s.loading = false;
                 s.error = Some(e);
             }
@@ -246,17 +247,42 @@ fn snapshot(s: &State) -> Snapshot {
     }
 }
 
+pub fn log(msg: &str) {
+    if let Some(u) = ui() {
+        use std::io::Write;
+        let path = u.dir.join("error.log");
+        if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+            let _ = std::fs::rename(&path, u.dir.join("error.old.log"));
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{} {}", Local::now().format("%Y-%m-%d %H:%M:%S"), msg);
+        }
+    }
+}
+
 fn toast(u: &Ui, head: String, body: String) {
     if !u.prefs.borrow().alerts {
+        log("alert skipped: alerts off");
         return;
     }
     u.toast.set_head(head.into());
     u.toast.set_body(body.into());
-    let _ = u.toast.show();
-    let wa = win::work_area();
-    let size = u.toast.window().size();
-    let gap = (12.0 * u.toast.window().scale_factor()).round() as i32;
-    u.toast.window().set_position(PhysicalPosition::new(wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap));
+    if let Err(e) = u.toast.show() {
+        log(&format!("alert show failed: {e}"));
+    }
+    let place = u.toast.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(120), move || {
+        if let Some(t) = place.upgrade() {
+            use slint::winit_030::winit::platform::windows::WindowExtWindows;
+            use slint::winit_030::WinitWindowAccessor;
+            t.window().with_winit_window(|w| w.set_skip_taskbar(true));
+            let wa = win::work_area();
+            let size = t.window().size();
+            let gap = (12.0 * t.window().scale_factor()).round() as i32;
+            t.window().set_position(PhysicalPosition::new(wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap));
+            log(&format!("alert at {}x{} size {}x{} visible={}", wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap, size.width, size.height, t.window().is_visible()));
+        }
+    });
     let weak = u.toast.as_weak();
     slint::Timer::single_shot(Duration::from_secs(8), move || {
         if let Some(t) = weak.upgrade() {
@@ -539,6 +565,13 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
                     tray::check_group(&t.opacity, "opacity:", &o.to_string());
                 }
                 u.dirty.set(true);
+            } else if let Some(sz) = id.strip_prefix("size:").and_then(|s| s.parse::<u8>().ok()) {
+                u.prefs.borrow_mut().size = sz;
+                save(u);
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).arg("--restarted").spawn();
+                }
+                let _ = slint::quit_event_loop();
             } else if let Some(l) = id.strip_prefix("layer:") {
                 u.prefs.borrow_mut().layer = l.to_string();
                 apply_window_prefs(u);
@@ -580,6 +613,12 @@ fn open_crm(path: &str) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = crm::Settings::load();
     let prefs = Prefs::load(&settings.data_dir);
+    if std::env::args().any(|a| a == "--restarted") {
+        std::thread::sleep(Duration::from_millis(800));
+    }
+    if prefs.size != 100 && std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
+        unsafe { std::env::set_var("SLINT_SCALE_FACTOR", format!("{}", win::system_scale() * prefs.size as f32 / 100.0)) };
+    }
     let every = Arc::new(AtomicU64::new(prefs.refresh_min.max(1)));
     let (tx, rx) = std::sync::mpsc::channel::<Cmd>();
 
@@ -617,7 +656,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None
             }
             None => {
-                send(Msg::Done(Err("CRM түлхүүр алга.".into())));
+                send(Msg::Done(Err(tr!("CRM түлхүүр алга. Цэс > CRM түлхүүр.", "No CRM key yet. Menu > CRM key."))));
                 None
             }
         };
@@ -720,6 +759,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     if !settings.data_dir.join("key.dat").is_file() {
         let _ = u.dialog.show();
+    }
+    if std::env::var_os("CRMW_TEST_TOAST").is_some() {
+        let weak = Rc::downgrade(&u);
+        slint::Timer::single_shot(Duration::from_secs(3), move || {
+            if let Some(u) = weak.upgrade() {
+                toast(&u, tr!("CRM-д шинэ мэдэгдэл", "New CRM message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", 2));
+            }
+        });
     }
 
     let tick = slint::Timer::default();
