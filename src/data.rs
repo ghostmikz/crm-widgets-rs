@@ -59,7 +59,7 @@ pub fn fetch_all(client: &mut Client, emp_id: Option<String>) -> Result<Outcome,
                 }
                 Err(e) => {
                     out.failed.insert(key, format!("{e:?}"));
-                    if matches!(e, CrmError::Net(_) | CrmError::Key) {
+                    if matches!(e, CrmError::Net(_) | CrmError::Key | CrmError::Cert) {
                         fatal = true;
                     }
                     if first_err.is_none() {

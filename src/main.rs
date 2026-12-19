@@ -141,6 +141,7 @@ fn ui() -> Option<Rc<Ui>> {
 fn error_text(e: &crm::CrmError) -> String {
     match e {
         crm::CrmError::Key => tr!("CRM түлхүүрийг хүлээж авсангүй. Цэс > CRM түлхүүр.", "The CRM rejected the key. Menu > CRM key."),
+        crm::CrmError::Cert => tr!("CRM-ийн сертификатыг шалгаж чадсангүй. Цэс > CRM түлхүүр дээр .pem файлаа шалгана уу.", "Can't verify the CRM's certificate. Check the .pem file under Menu > CRM key."),
         crm::CrmError::Net(_) => tr!("CRM-д холбогдож чадсангүй. Сүлжээ эсвэл VPN-ээ шалгана уу.", "Can't reach the CRM. Check the network or VPN."),
         crm::CrmError::Other(m) => m.clone(),
     }
@@ -1002,6 +1003,9 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
         arrange(u, true);
     }
     u.placed.set(true);
+    if win::startup_enabled() {
+        win::set_startup(true);
+    }
     *u.tray.borrow_mut() = tray::build(&u.prefs.borrow(), win::startup_enabled());
     apply_window_prefs(u);
     render(u);

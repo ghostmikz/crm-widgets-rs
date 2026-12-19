@@ -9,9 +9,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub fn read_key(path: &Path) -> Option<String> {
-    let hex = std::fs::read_to_string(path).ok()?;
-    let hex = hex.trim();
-    let bytes: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect();
+    let raw = std::fs::read_to_string(path).ok()?;
+    let hex: Vec<u8> = raw.bytes().filter(|b| b.is_ascii_hexdigit()).collect();
+    let bytes: Vec<u8> = hex.chunks_exact(2).filter_map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect();
+    if bytes.is_empty() {
+        return None;
+    }
     let input = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 };
     let mut output = CRYPT_INTEGER_BLOB::default();
     unsafe {

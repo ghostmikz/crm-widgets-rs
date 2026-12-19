@@ -52,6 +52,7 @@ pub struct Client {
 #[derive(Debug)]
 pub enum CrmError {
     Key,
+    Cert,
     Net(String),
     Other(String),
 }
@@ -82,7 +83,15 @@ impl Client {
             .header("Accept", "application/json, text/event-stream")
             .header("Content-Type", "application/json")
             .send(body.to_string())
-            .map_err(|e| CrmError::Net(e.to_string()))?;
+            .map_err(|e| {
+                let s = e.to_string();
+                let l = s.to_lowercase();
+                if l.contains("certificate") || l.contains("trust") || l.contains("tls") || l.contains("ssl") || l.contains("sec_e") {
+                    CrmError::Cert
+                } else {
+                    CrmError::Net(s)
+                }
+            })?;
         let status = resp.status().as_u16();
         let text = resp.body_mut().read_to_string().unwrap_or_default();
         match status {

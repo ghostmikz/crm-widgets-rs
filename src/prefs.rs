@@ -43,7 +43,14 @@ impl Prefs {
     }
 
     pub fn load(dir: &PathBuf) -> Prefs {
-        std::fs::read_to_string(Self::path(dir)).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()).unwrap_or_default()
+        let Ok(text) = std::fs::read_to_string(Self::path(dir)) else { return Prefs::default() };
+        match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+            Ok(p) => p,
+            Err(_) => {
+                let _ = std::fs::rename(Self::path(dir), dir.join("state-rs.bad.json"));
+                Prefs::default()
+            }
+        }
     }
 
     pub fn save(&self, dir: &PathBuf) {
