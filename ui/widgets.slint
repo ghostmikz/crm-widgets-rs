@@ -1,0 +1,631 @@
+export global Theme {
+    out property <color> bg: #FFFFFF;
+    out property <color> header: #1F5FD6;
+    out property <color> header-text: #FFFFFF;
+    out property <color> header-sub: #CFE0FF;
+    out property <color> hover: #33FFFFFF;
+    out property <color> text: #14213D;
+    out property <color> sub: #6B7689;
+    out property <color> line: #E6ECF5;
+    out property <color> track: #E6ECF5;
+    out property <color> accent: #1F5FD6;
+    out property <color> accent-soft: #9DBCF2;
+    out property <color> good: #2E9E5B;
+    out property <color> warn: #E08A1E;
+    out property <color> bad: #D64545;
+    out property <color> idle: #C3CCD9;
+    out property <color> chip: #EEF3FB;
+    out property <color> row-hover: #F3F6FB;
+}
+
+export global Bridge {
+    callback open(string);
+    callback refresh();
+    callback drag(int);
+}
+
+export struct ListRow {
+    dot: color,
+    name: string,
+    right: string,
+    right-color: color,
+    name-color: color,
+    tip: string,
+    link: string,
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    callback clicked();
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    Text {
+        text: root.glyph;
+        font-family: "Segoe MDL2 Assets";
+        font-size: 11px;
+        color: Theme.header-text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Header inherits Rectangle {
+    in property <int> index;
+    in property <string> icon;
+    in property <string> title;
+    in property <string> sub;
+    in property <bool> live-ok: true;
+    in property <bool> loading;
+    background: Theme.header;
+    height: 52px;
+
+    drag := TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                Bridge.drag(root.index);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 8px;
+        spacing: 10px;
+
+        Text {
+            text: root.icon;
+            font-family: "Segoe MDL2 Assets";
+            font-size: 15px;
+            color: Theme.header-text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.header-text;
+                overflow: elide;
+            }
+            Text {
+                text: root.sub;
+                font-size: 11px;
+                color: Theme.header-sub;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: root.loading ? Theme.accent-soft : root.live-ok ? #3DD68C : #FF6B6B;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                glyph: "\u{E72C}";
+                opacity: drag.has-hover ? 1.0 : 0.6;
+                clicked => { Bridge.refresh(); }
+            }
+        }
+    }
+}
+
+component StaleBar inherits Rectangle {
+    in property <string> text;
+    background: Theme.chip;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        Text {
+            text: root.text;
+            color: Theme.warn;
+            font-size: 11.5px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component Message inherits Text {
+    color: Theme.sub;
+    font-size: 12.5px;
+    wrap: word-wrap;
+}
+
+component Link inherits Text {
+    in property <string> target;
+    color: Theme.accent;
+    font-size: 11.5px;
+    font-weight: 600;
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Bridge.open(root.target); }
+    }
+}
+
+component Dot inherits Rectangle {
+    in property <length> size: 9px;
+    width: self.size;
+    height: self.size;
+    border-radius: self.size / 2;
+}
+
+component Sep inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+component Section inherits Text {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: Theme.sub;
+}
+
+component Row inherits Rectangle {
+    in property <ListRow> data;
+    height: 26px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.row-hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: root.data.link != "" ? pointer : default;
+        clicked => {
+            if (root.data.link != "") { Bridge.open(root.data.link); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Dot { background: root.data.dot; }
+        }
+        Text {
+            text: root.data.name;
+            font-size: 12.5px;
+            color: root.data.name-color;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.data.right;
+            font-size: 11.5px;
+            color: root.data.right-color;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Bar inherits Rectangle {
+    in property <float> frac;
+    in property <color> fill: Theme.accent;
+    height: 5px;
+    border-radius: self.height / 2;
+    background: Theme.track;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.frac, 0, 1);
+        height: parent.height;
+        border-radius: parent.height / 2;
+        background: root.fill;
+        visible: root.frac > 0;
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <color> tint;
+    border-radius: 9px;
+    background: Theme.chip;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        padding-top: 2px;
+        padding-bottom: 3px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Dot { size: 7px; background: root.tint; }
+        }
+        Text {
+            text: root.text;
+            color: root.tint;
+            font-size: 11px;
+            font-weight: 600;
+        }
+    }
+}
+
+component Card inherits Window {
+    no-frame: true;
+    width: 320px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI";
+}
+
+export component MonthWidget inherits Card {
+    title: "CRM: Сарын зорилт";
+    in property <string> head-title: "Сарын зорилт";
+    in property <string> head-sub;
+    in property <bool> live-ok: true;
+    in property <bool> loading;
+    in property <string> stale;
+    in property <string> message: "CRM-ээс уншиж байна…";
+    in property <string> ring-text;
+    in property <string> ring-arc;
+    in property <string> ring-arc-soft;
+    in property <string> summary;
+    in property <float> month-frac;
+    in property <float> goal-frac;
+    in property <string> month-pct;
+    in property <string> goal-pct;
+    in property <string> pace-text;
+    in property <color> pace-color;
+    in property <string> open-title;
+    in property <[ListRow]> open-rows;
+    in property <string> done-title;
+    in property <[ListRow]> done-rows;
+    in property <bool> show-done;
+    in property <string> done-link;
+
+    VerticalLayout {
+        Header { index: 0; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
+        if root.stale != "": StaleBar { text: root.stale; }
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 14px;
+            spacing: 4px;
+
+            if root.message != "": Message { text: root.message; }
+            if root.message == "": HorizontalLayout {
+                spacing: 16px;
+                Rectangle {
+                    width: 80px;
+                    height: 80px;
+                    Path {
+                        width: 80px;
+                        height: 80px;
+                        viewbox-width: 80;
+                        viewbox-height: 80;
+                        commands: "M 40 4.5 A 35.5 35.5 0 1 1 39.99 4.5";
+                        stroke: Theme.track;
+                        stroke-width: 9px;
+                    }
+                    if root.ring-arc-soft != "": Path {
+                        width: 80px;
+                        height: 80px;
+                        viewbox-width: 80;
+                        viewbox-height: 80;
+                        commands: root.ring-arc-soft;
+                        stroke: Theme.accent-soft;
+                        stroke-width: 9px;
+                    }
+                    if root.ring-arc != "": Path {
+                        width: 80px;
+                        height: 80px;
+                        viewbox-width: 80;
+                        viewbox-height: 80;
+                        commands: root.ring-arc;
+                        stroke: Theme.accent;
+                        stroke-width: 9px;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.ring-text; font-size: 21px; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
+                        Text { text: "дууссан"; font-size: 10.5px; color: Theme.sub; horizontal-alignment: center; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    Text { text: root.summary; font-size: 12px; color: Theme.text; wrap: word-wrap; }
+                    HorizontalLayout {
+                        padding-top: 5px;
+                        Text { text: "Сарын явц"; font-size: 11px; color: Theme.sub; horizontal-stretch: 1; }
+                        Text { text: root.month-pct; font-size: 11px; font-weight: 600; color: Theme.sub; }
+                    }
+                    Bar { frac: root.month-frac; fill: Theme.idle; }
+                    HorizontalLayout {
+                        padding-top: 5px;
+                        Text { text: "Зорилтын биелэлт"; font-size: 11px; color: Theme.sub; horizontal-stretch: 1; }
+                        Text { text: root.goal-pct; font-size: 11px; font-weight: 600; color: Theme.sub; }
+                    }
+                    Bar { frac: root.goal-frac; }
+                    HorizontalLayout {
+                        padding-top: 6px;
+                        alignment: start;
+                        Chip { text: root.pace-text; tint: root.pace-color; }
+                    }
+                }
+            }
+            if root.message == "": VerticalLayout {
+                padding-top: 8px;
+                spacing: 2px;
+                Sep {}
+                Section { text: root.open-title; }
+                for r in root.open-rows: Row { data: r; }
+                if root.show-done && root.done-rows.length > 0: VerticalLayout {
+                    spacing: 2px;
+                    padding-top: 6px;
+                    Sep {}
+                    Section { text: root.done-title; }
+                    for r in root.done-rows: Row { data: r; }
+                }
+                if root.done-link != "": Link { text: root.done-link; target: "toggle-done"; }
+            }
+        }
+    }
+}
+
+export component TodayWidget inherits Card {
+    title: "CRM: Өнөөдөр";
+    in property <string> head-sub;
+    in property <bool> live-ok: true;
+    in property <bool> loading;
+    in property <string> stale;
+    in property <string> message: "CRM-ээс уншиж байна…";
+    in property <string> actual;
+    in property <string> of-planned;
+    in property <string> chip-text;
+    in property <color> chip-color;
+    in property <float> frac;
+    in property <color> bar-color;
+    in property <[ListRow]> rows;
+
+    VerticalLayout {
+        Header { index: 1; icon: "\u{E706}"; title: "Өнөөдөр"; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
+        if root.stale != "": StaleBar { text: root.stale; }
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 14px;
+            spacing: 4px;
+            if root.message != "": Message { text: root.message; }
+            if root.message == "": VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: root.actual; font-size: 22px; font-weight: 700; color: Theme.text; }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: root.of-planned; font-size: 12px; color: Theme.sub; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Chip { text: root.chip-text; tint: root.chip-color; }
+                    }
+                }
+                Bar { height: 6px; frac: root.frac; fill: root.bar-color; }
+                Sep {}
+                for r in root.rows: Row { data: r; }
+            }
+            Link { text: "Өдрийн хуудсыг нээх"; target: "/daily"; }
+        }
+    }
+}
+
+export struct DayCol {
+    planned: float,
+    logged: float,
+    dow: string,
+    label: string,
+    today: bool,
+}
+
+export component WeekWidget inherits Card {
+    title: "CRM: Энэ долоо хоног";
+    in property <string> head-sub;
+    in property <bool> live-ok: true;
+    in property <bool> loading;
+    in property <string> stale;
+    in property <string> message: "CRM-ээс уншиж байна…";
+    in property <string> chip-text;
+    in property <color> chip-color;
+    in property <string> hint;
+    in property <[DayCol]> days;
+    in property <string> planned-text;
+    in property <string> logged-text;
+
+    VerticalLayout {
+        Header { index: 2; icon: "\u{E787}"; title: "Энэ долоо хоног"; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
+        if root.stale != "": StaleBar { text: root.stale; }
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 14px;
+            spacing: 12px;
+            if root.message != "": Message { text: root.message; }
+            if root.message == "": HorizontalLayout {
+                spacing: 8px;
+                Chip { text: root.chip-text; tint: root.chip-color; }
+                Text { text: root.hint; font-size: 11.5px; color: Theme.sub; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+            if root.message == "": HorizontalLayout {
+                for d in root.days: VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Rectangle {
+                        height: 64px;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Bridge.open("/plan"); }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            VerticalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 10px;
+                                    height: d.planned <= 0 ? 0px : max(3px, min(64px, 64px * d.planned / 8));
+                                    border-radius: 3px;
+                                    background: Theme.accent-soft;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 10px;
+                                    height: d.logged <= 0 ? 0px : max(3px, min(64px, 64px * d.logged / 8));
+                                    border-radius: 3px;
+                                    background: Theme.accent;
+                                }
+                            }
+                        }
+                    }
+                    Text { text: d.dow; font-size: 11.5px; color: d.today ? Theme.accent : Theme.sub; font-weight: d.today ? 700 : 400; horizontal-alignment: center; }
+                    Text { text: d.label; font-size: 10.5px; color: Theme.sub; horizontal-alignment: center; }
+                }
+            }
+            if root.message == "": HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Theme.accent-soft; } }
+                Text { text: root.planned-text; font-size: 11.5px; color: Theme.sub; }
+                Rectangle { width: 10px; }
+                VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Theme.accent; } }
+                Text { text: root.logged-text; font-size: 11.5px; color: Theme.sub; }
+            }
+            Link { text: "Төлөвлөгөөний хуудсыг нээх"; target: "/plan"; }
+        }
+    }
+}
+
+export component NextWidget inherits Card {
+    title: "CRM: Удахгүй";
+    in property <bool> live-ok: true;
+    in property <bool> loading;
+    in property <string> stale;
+    in property <string> message: "CRM-ээс уншиж байна…";
+    in property <string> meeting-title;
+    in property <string> when-text;
+    in property <string> countdown;
+    in property <string> countdown-sub;
+    in property <color> countdown-color: Theme.accent;
+    in property <[ListRow]> later;
+
+    VerticalLayout {
+        Header { index: 3; icon: "\u{E823}"; title: "Удахгүй"; sub: "Хурал"; live-ok: root.live-ok; loading: root.loading; }
+        if root.stale != "": StaleBar { text: root.stale; }
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 14px;
+            if root.message != "": Message { text: root.message; }
+            if root.message == "": VerticalLayout {
+                Text { text: root.meeting-title; font-size: 16px; font-weight: 600; color: Theme.text; overflow: elide; }
+                Text { text: root.when-text; font-size: 12px; color: Theme.sub; }
+                HorizontalLayout {
+                    padding-top: 10px;
+                    spacing: 10px;
+                    alignment: start;
+                    Text { text: root.countdown; font-size: 24px; font-weight: 700; color: root.countdown-color; }
+                    VerticalLayout {
+                        alignment: center;
+                        padding-top: 4px;
+                        Text { text: root.countdown-sub; font-size: 11.5px; color: Theme.sub; }
+                    }
+                }
+                if root.later.length > 0: VerticalLayout {
+                    padding-top: 12px;
+                    spacing: 2px;
+                    Sep {}
+                    Section { text: "ДАРАА НЬ"; }
+                    for r in root.later: Row { data: r; }
+                }
+            }
+        }
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <string> num;
+    in property <string> label;
+    in property <color> num-color: Theme.text;
+    in property <string> link;
+    border-radius: 10px;
+    background: Theme.chip;
+    horizontal-stretch: 1;
+    TouchArea {
+        mouse-cursor: root.link != "" ? pointer : default;
+        clicked => {
+            if (root.link != "") { Bridge.open(root.link); }
+        }
+    }
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 9px;
+        padding-bottom: 10px;
+        Text { text: root.num; font-size: 22px; font-weight: 700; color: root.num-color; }
+        Text { text: root.label; font-size: 11px; color: Theme.sub; overflow: elide; }
+    }
+}
+
+export component PulseWidget inherits Card {
+    title: "CRM: Мэдэгдэл ба лог";
+    in property <bool> live-ok: true;
+    in property <bool> loading;
+    in property <string> stale;
+    in property <string> message: "CRM-ээс уншиж байна…";
+    in property <string> inbox;
+    in property <string> unread;
+    in property <string> overdue;
+    in property <string> logs;
+    in property <color> inbox-color;
+    in property <color> unread-color;
+    in property <color> overdue-color;
+    in property <color> logs-color;
+    in property <string> warning;
+    in property <[ListRow]> notes;
+
+    VerticalLayout {
+        Header { index: 4; icon: "\u{E715}"; title: "Мэдэгдэл ба лог"; sub: "Таныг хүлээж буй"; live-ok: root.live-ok; loading: root.loading; }
+        if root.stale != "": StaleBar { text: root.stale; }
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 14px;
+            spacing: 6px;
+            if root.message != "": Message { text: root.message; }
+            if root.message == "": HorizontalLayout {
+                spacing: 6px;
+                Tile { num: root.inbox; label: "Шийдвэр хүлээж буй"; num-color: root.inbox-color; link: "/"; }
+                Tile { num: root.unread; label: "Уншаагүй мэдэгдэл"; num-color: root.unread-color; link: "/"; }
+            }
+            if root.message == "": HorizontalLayout {
+                spacing: 6px;
+                Tile { num: root.overdue; label: "Хугацаа хэтэрсэн"; num-color: root.overdue-color; link: "/"; }
+                Tile { num: root.logs; label: "7 хоногийн лог"; num-color: root.logs-color; }
+            }
+            if root.message == "" && root.warning != "": Text { text: root.warning; font-size: 11.5px; color: Theme.warn; wrap: word-wrap; }
+            if root.message == "" && root.notes.length > 0: VerticalLayout {
+                padding-top: 6px;
+                spacing: 2px;
+                Sep {}
+                Section { text: "СҮҮЛИЙН МЭДЭГДЛҮҮД"; }
+                for r in root.notes: Row { data: r; }
+            }
+        }
+    }
+}

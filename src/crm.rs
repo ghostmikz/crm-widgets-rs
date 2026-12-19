@@ -51,7 +51,6 @@ pub struct Client {
 
 #[derive(Debug)]
 pub enum CrmError {
-    NoKey,
     Key,
     Net(String),
     Other(String),

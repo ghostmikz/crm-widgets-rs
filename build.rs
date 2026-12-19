@@ -1,3 +1,3 @@
 fn main() {
-    slint_build::compile("ui/next.slint").unwrap();
+    slint_build::compile("ui/widgets.slint").unwrap();
 }
