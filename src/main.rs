@@ -179,6 +179,7 @@ struct Ui {
     refresh_tx: std::sync::mpsc::Sender<Cmd>,
     toast: Toast,
     dialog: KeyDialog,
+    welcome: Welcome,
     prev: RefCell<Option<Snapshot>>,
     meeting_alerts: RefCell<HashMap<String, NaiveDateTime>>,
     toast_gen: Cell<u32>,
@@ -494,6 +495,7 @@ fn apply_look(u: &Ui) {
     apply_theme!(u.w.pulse, p, en);
     apply_theme!(u.toast, p, en);
     apply_theme!(u.dialog, p, en);
+    apply_theme!(u.welcome, p, en);
 }
 
 fn apply_window_prefs(u: &Ui) {
@@ -830,6 +832,90 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
     }
 }
 
+fn install_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join("CrmWidgets"))
+}
+
+/// Run from anywhere (Downloads, a share), the app copies itself to the user's own Programs
+/// folder, no admin needed, and starts from there. A newer copy run later replaces it.
+/// Test runs (CRMW_DATA) and CRMW_NO_INSTALL skip this.
+fn install_and_hand_off() -> bool {
+    if std::env::var_os("CRMW_DATA").is_some() || std::env::var_os("CRMW_NO_INSTALL").is_some() {
+        return false;
+    }
+    let (Ok(me), Some(dir)) = (std::env::current_exe(), install_dir()) else { return false };
+    let target = dir.join("CrmWidgets.exe");
+    let same = |a: &std::path::Path, b: &std::path::Path| match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase(),
+        _ => false,
+    };
+    if same(&me, &target) {
+        return false;
+    }
+    if std::fs::create_dir_all(&dir).is_err() || std::fs::copy(&me, &target).is_err() {
+        return false;
+    }
+    win::allow_any_foreground();
+    std::process::Command::new(&target).arg("--restarted").spawn().is_ok()
+}
+
+fn show_welcome(u: &Ui) {
+    u.welcome.set_step(0);
+    u.welcome.set_error(SharedString::new());
+    u.welcome.set_startup(true);
+    let _ = u.welcome.show();
+    let weak = u.welcome.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(80), move || {
+        if let Some(w) = weak.upgrade() {
+            let wa = win::work_area();
+            let size = w.window().size();
+            let x = wa.left + (wa.right - wa.left - size.width as i32) / 2;
+            let y = wa.top + (wa.bottom - wa.top - size.height as i32) / 3;
+            w.window().set_position(PhysicalPosition::new(x, y));
+            if let Some(h) = hwnd_of(w.window()) {
+                win::to_front(h);
+            }
+        }
+    });
+}
+
+/// Checks the token with one small read before saving it.
+fn welcome_go() {
+    let Some(u) = ui() else { return };
+    let token = u.welcome.get_token().trim().to_string();
+    if token.is_empty() {
+        return;
+    }
+    u.welcome.set_error(SharedString::new());
+    u.welcome.set_step(1);
+    let ca = PathBuf::from(u.dialog.get_ca_path().to_string().trim());
+    std::thread::spawn(move || {
+        let r = crm::Client::new(&ca, &token).and_then(|mut c| c.call("list_notifications", serde_json::json!({ "box": "inbox", "limit": 1 })).map(|_| ()));
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(u) = ui() else { return };
+            match r {
+                Ok(()) => {
+                    win::write_key(&u.dir.join("key.dat"), &token);
+                    let _ = u.refresh_tx.send(Cmd::Key(token, ca));
+                    win::set_startup(u.welcome.get_startup());
+                    if let Some(t) = u.tray.borrow().as_ref() {
+                        t.startup.set_checked(win::startup_enabled());
+                    }
+                    u.welcome.set_step(2);
+                }
+                Err(e) => {
+                    let msg = match e {
+                        crm::CrmError::Key => tr!("Токеныг CRM хүлээж авсангүй. Админаасаа шалгуулаарай.", "The CRM did not accept this token. Check it with your CRM admin."),
+                        e => error_text(&e),
+                    };
+                    u.welcome.set_error(msg.into());
+                    u.welcome.set_step(0);
+                }
+            }
+        });
+    });
+}
+
 fn scale_for(size: u8) -> f32 {
     win::system_scale() * size as f32 / 100.0
 }
@@ -865,6 +951,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !win::single_instance(&settings.data_dir, if restarted { 8000 } else { 0 }) {
         return Ok(());
     }
+    if install_and_hand_off() {
+        return Ok(());
+    }
     if let Some(p) = prefs.ca_path.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
         settings.ca_path = p;
     }
@@ -886,6 +975,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         refresh_tx: tx,
         toast: Toast::new()?,
         dialog: KeyDialog::new()?,
+        welcome: Welcome::new()?,
         prev: RefCell::new(None),
         meeting_alerts: RefCell::new(HashMap::new()),
         toast_gen: Cell::new(0),
@@ -1048,8 +1138,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         open_crm("/daily");
     });
+    u.welcome.on_go(welcome_go);
+    u.welcome.on_finish(|| {
+        if let Some(u) = ui() {
+            let _ = u.welcome.hide();
+        }
+    });
     if !settings.data_dir.join("key.dat").is_file() {
-        let _ = u.dialog.show();
+        show_welcome(&u);
     }
     if std::env::var_os("CRMW_TEST_TOAST").is_some() {
         let weak = Rc::downgrade(&u);

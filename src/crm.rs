@@ -7,6 +7,9 @@ use ureq::Agent;
 
 pub const CRM_BASE: &str = "https://103.50.206.19:9989";
 
+/// The CRM's own root certificate (public part only), so nobody needs the .pem file.
+const BUILT_IN_CA: &[u8] = include_bytes!("../assets/RetailLocalCRM-RootCA.pem");
+
 const READ_ONLY_TOOLS: &[&str] = &[
     "search_work_items", "get_work_item", "list_employees", "get_allowed_values", "get_planning_context",
     "list_week_plans", "list_recurring_tasks", "get_daily_goals", "list_dev_log", "get_dev_log_summary",
@@ -33,6 +36,9 @@ impl Settings {
         if !ca_path.is_file() {
             ca_path = home.join("RetailLocalCRM-RootCA.pem");
         }
+        if !ca_path.is_file() {
+            ca_path = PathBuf::new();
+        }
         let emp_id = match &state["empId"] {
             Value::String(s) => Some(s.clone()),
             Value::Number(n) => Some(n.to_string()),
@@ -58,8 +64,13 @@ pub enum CrmError {
 }
 
 impl Client {
+    /// `ca_path` empty: the built-in certificate.
     pub fn new(ca_path: &Path, key: &str) -> Result<Client, CrmError> {
-        let pem = std::fs::read(ca_path).map_err(|e| CrmError::Other(format!("root CA {}: {e}", ca_path.display())))?;
+        let pem = if ca_path.as_os_str().is_empty() {
+            BUILT_IN_CA.to_vec()
+        } else {
+            std::fs::read(ca_path).map_err(|e| CrmError::Other(format!("root CA {}: {e}", ca_path.display())))?
+        };
         let cert = Certificate::from_pem(&pem).map_err(|e| CrmError::Other(format!("root CA: {e}")))?;
         let tls = TlsConfig::builder()
             .provider(TlsProvider::NativeTls)

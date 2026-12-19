@@ -70,6 +70,15 @@ pub fn is_desktop(h: HWND) -> bool {
     }
 }
 
+/// Lets the copy we start next take the foreground (its welcome window gets the keyboard).
+pub fn allow_any_foreground() {
+    unsafe { let _ = AllowSetForegroundWindow(ASFW_ANY); }
+}
+
+pub fn to_front(h: HWND) {
+    unsafe { let _ = SetForegroundWindow(h); }
+}
+
 pub fn foreground() -> HWND {
     unsafe { GetForegroundWindow() }
 }

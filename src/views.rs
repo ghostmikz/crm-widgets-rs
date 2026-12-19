@@ -383,7 +383,7 @@ pub fn pulse(ui: &PulseWidget, data: &Data) {
                     if txt.is_empty() { txt = s(&nt["text"]); }
                     if txt.is_empty() { txt = s(&nt["message"]); }
                     let unread = nt["isRead"] == Value::Bool(false) || nt["read"] == Value::Bool(false) || nt["unread"] == Value::Bool(true);
-                    row(if unread { ACCENT } else { IDLE }, &txt, "", SUB, TEXT, "/")
+                    row(if unread { ACCENT } else { IDLE }, &txt, "", SUB, TEXT, "/notifications")
                 })
                 .collect()
         })

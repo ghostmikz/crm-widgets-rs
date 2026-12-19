@@ -1,4 +1,4 @@
-import { LineEdit, Button } from "std-widgets.slint";
+import { LineEdit, Button, CheckBox, Spinner } from "std-widgets.slint";
 export global Theme {
     in-out property <color> bg: #FFFFFF;
     in-out property <color> header: #1F5FD6;
@@ -320,6 +320,10 @@ component Chip inherits Rectangle {
 component Card inherits Window {
     no-frame: true;
     width: 320px;
+    // The app sets the height (animated). Without these, Slint makes the window's
+    // minimum the content's height and Windows jumps to it for a frame on expand.
+    min-height: 1px;
+    max-height: 4000px;
     background: Theme.bg;
     default-font-family: "Segoe UI";
 }
@@ -778,13 +782,13 @@ export component PulseWidget inherits Card {
             if root.message != "": Message { text: root.message; }
             if root.message == "": HorizontalLayout {
                 spacing: 6px;
-                Tile { num: root.inbox; label: Lang.t("Шийдвэр хүлээж буй", "Need your decision"); num-color: root.inbox-color; link: "/"; }
-                Tile { num: root.unread; label: Lang.t("Уншаагүй мэдэгдэл", "Unread messages"); num-color: root.unread-color; link: "/"; }
+                Tile { num: root.inbox; label: Lang.t("Шийдвэр хүлээж буй", "Need your decision"); num-color: root.inbox-color; link: "/notifications"; }
+                Tile { num: root.unread; label: Lang.t("Уншаагүй мэдэгдэл", "Unread messages"); num-color: root.unread-color; link: "/notifications"; }
             }
             if root.message == "": HorizontalLayout {
                 spacing: 6px;
-                Tile { num: root.overdue; label: Lang.t("Хугацаа хэтэрсэн", "Overdue"); num-color: root.overdue-color; link: "/"; }
-                Tile { num: root.logs; label: Lang.t("7 хоногийн лог", "Dev logs this week"); num-color: root.logs-color; }
+                Tile { num: root.overdue; label: Lang.t("Хугацаа хэтэрсэн", "Overdue"); num-color: root.overdue-color; link: "/items?mine=1&overdue=1"; }
+                Tile { num: root.logs; label: Lang.t("7 хоногийн лог", "Dev logs this week"); num-color: root.logs-color; link: "/devlog"; }
             }
             if root.message == "" && root.warning != "": Text { text: root.warning; font-size: 11.5px; color: Theme.warn; wrap: word-wrap; }
             if root.message == "" && root.notes.length > 0: VerticalLayout {
@@ -817,7 +821,7 @@ export component KeyDialog inherits Window {
         Text { text: Lang.t("RetailLocalCRM түлхүүрээ буулгана уу", "Paste your RetailLocalCRM key"); font-weight: 600; font-size: 13px; color: #14213D; }
         Text { text: Lang.t("rlc_ гэж эхэлнэ. Зөвхөн таны Windows нэвтрэлтэд нууцлагдаж хадгалагдана.", "It starts with rlc_. It is saved encrypted for your Windows login only."); font-size: 12px; color: #6B7689; wrap: word-wrap; }
         LineEdit { input-type: password; text <=> root.key; }
-        Text { text: Lang.t("Root сертификат файл (.pem)", "Root certificate file (.pem)"); font-weight: 600; font-size: 13px; color: #14213D; }
+        Text { text: Lang.t("Root сертификат (.pem). Хоосон бол програмд суусныг ашиглана.", "Root certificate (.pem). Empty: the built-in one."); font-weight: 600; font-size: 13px; color: #14213D; wrap: word-wrap; }
         LineEdit { text <=> root.ca-path; }
         if root.has-key: Text { text: Lang.t("Түлхүүр хадгалагдсан байна. Хоосон орхивол хуучнаараа үлдэнэ.", "A key is already saved. Leave the box empty to keep it."); font-size: 12px; color: #6B7689; wrap: word-wrap; }
         HorizontalLayout {
@@ -826,6 +830,103 @@ export component KeyDialog inherits Window {
             padding-top: 10px;
             Button { text: Lang.t("Хадгалах", "Save"); primary: true; clicked => { root.save(); } }
             Button { text: Lang.t("Болих", "Cancel"); clicked => { root.cancel(); } }
+        }
+    }
+}
+
+component Tip inherits HorizontalLayout {
+    in property <string> n;
+    in property <string> head;
+    in property <string> body;
+    spacing: 12px;
+    Rectangle {
+        width: 28px; height: 28px; border-radius: 7px; background: #EAF1FF;
+        Text { text: root.n; color: #1F5FD6; font-weight: 700; font-size: 13px; }
+    }
+    VerticalLayout {
+        spacing: 2px;
+        Text { text: root.head; font-size: 13px; font-weight: 600; color: #14213D; }
+        Text { text: root.body; font-size: 12px; color: #4B5568; wrap: word-wrap; }
+    }
+}
+
+export component Welcome inherits Window {
+    title: Lang.t("CRM виджет", "CRM widgets");
+    width: 460px;
+    background: #FFFFFF;
+    default-font-family: "Segoe UI";
+    in-out property <int> step;
+    in-out property <string> token;
+    in-out property <bool> startup: true;
+    in property <string> error;
+    callback go();
+    callback finish();
+    min-height: lay.preferred-height;
+    max-height: lay.preferred-height;
+    lay := VerticalLayout {
+        Rectangle {
+            height: 62px;
+            background: Theme.header;
+            HorizontalLayout {
+                padding-left: 22px;
+                spacing: 12px;
+                alignment: start;
+                Text { text: "\u{F0E2}"; font-family: "Segoe MDL2 Assets"; font-size: 18px; color: #FFFFFF; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: Lang.t("CRM виджет", "CRM widgets"); font-size: 15px; font-weight: 600; color: #FFFFFF; }
+                    Text {
+                        text: root.step == 2 ? Lang.t("Алхам 2 / 2 · Хэрэглэх заавар", "Step 2 of 2 · How to use") : Lang.t("Алхам 1 / 2 · Холбох", "Step 1 of 2 · Connect");
+                        font-size: 12px; color: #D6E4FF;
+                    }
+                }
+            }
+        }
+        if root.step == 0: VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            Text { text: Lang.t("Тавтай морил", "Welcome"); font-size: 20px; font-weight: 600; color: #14213D; }
+            Text {
+                text: Lang.t("Виджет таны CRM-ийн өдрийн зорилт, 7 хоногийн төлөвлөгөө, мэдэгдлийг ширээний компьютер дээр харуулна. Эхлээд CRM токеноо оруулна уу.", "The widgets show your CRM daily goals, week plan and messages on the desktop. First, paste your CRM token.");
+                font-size: 13px; color: #4B5568; wrap: word-wrap;
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: Lang.t("CRM токен", "CRM token"); font-size: 13px; font-weight: 600; color: #14213D; }
+                LineEdit {
+                    init => { self.focus(); }
+                    input-type: password;
+                    placeholder-text: "rlc_...";
+                    text <=> root.token;
+                    accepted => { if (root.token != "") { root.go(); } }
+                }
+                if root.error != "": Text { text: root.error; font-size: 12px; color: #B42318; wrap: word-wrap; }
+                Text { text: Lang.t("Токеноо CRM-ийн админаас аваарай.", "Get your token from your CRM admin."); font-size: 12px; color: #4B5568; }
+            }
+            CheckBox { text: Lang.t("Windows асахад автоматаар эхлэх", "Start with Windows"); checked <=> root.startup; }
+            HorizontalLayout {
+                alignment: end;
+                Button { text: Lang.t("Үргэлжлүүлэх", "Continue"); primary: true; enabled: root.token != ""; clicked => { root.go(); } }
+            }
+        }
+        if root.step == 1: VerticalLayout {
+            padding: 44px;
+            spacing: 14px;
+            alignment: center;
+            HorizontalLayout { alignment: center; Spinner { indeterminate: true; width: 36px; height: 36px; } }
+            Text { text: Lang.t("CRM-д холбогдож байна…", "Connecting to the CRM…"); font-size: 14px; color: #14213D; horizontal-alignment: center; }
+        }
+        if root.step == 2: VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            Text { text: Lang.t("Амжилттай холбогдлоо", "Connected"); font-size: 20px; font-weight: 600; color: #14213D; }
+            Tip { n: "1"; head: Lang.t("Зөөх", "Move"); body: Lang.t("Виджетийн дээд цэнхэр хэсгээс чирээд дуртай газраа тавина. Ойртуулахад бусадтайгаа эгнээд наалдана.", "Drag a widget by its blue top bar. Drop it near another one and it lines up."); }
+            Tip { n: "2"; head: Lang.t("Жижигрүүлэх", "Shrink"); body: Lang.t("Дээд хэсэг дээр нь 2 дарвал жижгэрнэ, дахин 2 дарвал томорно.", "Double-click the top bar to shrink a widget, and again to grow it."); }
+            Tip { n: "3"; head: Lang.t("Зорилтын төлөв", "Goal status"); body: Lang.t("«Өнөөдөр» виджет дээрх зорилт дээр дарж Дууссан, Хагас г.м. төлөвийг шууд сольно.", "Click a goal in the Today widget to mark it done, partly done and so on."); }
+            HorizontalLayout {
+                alignment: end;
+                Button { text: Lang.t("Эхлэх", "Start"); primary: true; clicked => { root.finish(); } }
+            }
         }
     }
 }
