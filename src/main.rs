@@ -2,8 +2,10 @@
 
 mod crm;
 mod data;
+mod i18n;
 mod meetings;
 mod prefs;
+mod themes;
 mod tray;
 mod views;
 mod win;
@@ -69,6 +71,11 @@ impl Widgets {
 
 const KEYS: [&[&str]; 5] = [&["items"], &["goals"], &["goals", "plan"], &["plan", "plannext"], &["inbox", "notes", "logweek", "logtoday"]];
 
+pub enum Cmd {
+    Refresh,
+    Key(String, PathBuf),
+}
+
 enum Msg {
     Loading,
     Done(Result<data::Outcome, String>),
@@ -80,7 +87,11 @@ struct Ui {
     tray: RefCell<Option<tray::Tray>>,
     prefs: RefCell<Prefs>,
     dir: PathBuf,
-    refresh_tx: std::sync::mpsc::Sender<()>,
+    refresh_tx: std::sync::mpsc::Sender<Cmd>,
+    toast: Toast,
+    dialog: KeyDialog,
+    prev: RefCell<Option<Snapshot>>,
+    meeting_alerts: RefCell<std::collections::HashSet<String>>,
     every: Arc<AtomicU64>,
     placed: Cell<bool>,
     last_pos: RefCell<[PhysicalPosition; 5]>,
@@ -166,7 +177,7 @@ fn render(u: &Ui) {
                 (None, Some(t)) => tip += &format!(" · {}", t.format("%H:%M")),
                 _ => {}
             }
-            t.update(done, items.len(), status, &tip);
+            t.update(done, items.len(), status, &tip, themes::get(&u.prefs.borrow().theme).header & 0xFFFFFF);
         }
     });
 }
@@ -198,8 +209,174 @@ fn on_msg(m: Msg) {
             }
         }
     });
+    if let Some(u) = ui() {
+        load_aliases(&u.dir);
+        if STATE.with(|s| s.borrow().error.is_none() && !s.borrow().loading) {
+            check_alerts(&u);
+        }
+    }
     render_all();
     slint::Timer::single_shot(Duration::from_millis(300), win::trim_memory);
+}
+
+#[derive(Clone, PartialEq)]
+struct Snapshot {
+    plan: String,
+    unread: i64,
+    inbox: i64,
+    items: HashMap<String, String>,
+}
+
+fn snapshot(s: &State) -> Snapshot {
+    let num = |k: &str, f: &str| s.data.get(k).and_then(|v| v[f].as_f64()).unwrap_or(0.0) as i64;
+    let emp = s.data.get("plan").and_then(|p| p["employees"].as_array()).and_then(|a| {
+        a.iter().find(|e| Some(views::id_text(&e["id"])) == s.emp_id).or(a.first())
+    });
+    let mut items = HashMap::new();
+    if let Some(arr) = s.data.get("items").and_then(|v| v["items"].as_array()) {
+        for it in arr {
+            items.insert(views::id_text(&it["id"]), it["devStatus"].as_str().unwrap_or("").to_string());
+        }
+    }
+    Snapshot {
+        plan: emp.and_then(|e| e["planStatus"].as_str()).unwrap_or("").to_string(),
+        unread: num("notes", "unread"),
+        inbox: num("inbox", "total"),
+        items,
+    }
+}
+
+fn toast(u: &Ui, head: String, body: String) {
+    if !u.prefs.borrow().alerts {
+        return;
+    }
+    u.toast.set_head(head.into());
+    u.toast.set_body(body.into());
+    let _ = u.toast.show();
+    let wa = win::work_area();
+    let size = u.toast.window().size();
+    let gap = (12.0 * u.toast.window().scale_factor()).round() as i32;
+    u.toast.window().set_position(PhysicalPosition::new(wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap));
+    let weak = u.toast.as_weak();
+    slint::Timer::single_shot(Duration::from_secs(8), move || {
+        if let Some(t) = weak.upgrade() {
+            let _ = t.hide();
+        }
+    });
+}
+
+fn check_alerts(u: &Ui) {
+    let now = STATE.with(|s| snapshot(&s.borrow()));
+    let prev = u.prev.borrow().clone();
+    if let Some(p) = prev {
+        if !now.plan.is_empty() && now.plan != p.plan && !p.plan.is_empty() {
+            let (label, hint, _) = views::plan_status(&now.plan);
+            toast(u, tr!("7 хоногийн төлөвлөгөө: {}", "Week plan: {}", label), hint);
+        }
+        if now.unread > p.unread {
+            toast(u, tr!("CRM-д шинэ мэдэгдэл", "New CRM message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", now.unread));
+        }
+        if now.inbox > p.inbox {
+            toast(u, tr!("CRM", "CRM inbox"), tr!("{} зүйл таны шийдвэр хүлээж байна.", "{} item(s) need your decision.", now.inbox));
+        }
+        for (id, st) in &now.items {
+            if let Some(old) = p.items.get(id) {
+                if old != st {
+                    toast(u, tr!("Зорилтын төлөв", "Goal status"), tr!("Төлөв: {}", "Status is now: {}", st));
+                }
+            }
+        }
+    }
+    *u.prev.borrow_mut() = Some(now);
+}
+
+fn check_meetings(u: &Ui) {
+    let ms = STATE.with(|s| {
+        let s = s.borrow();
+        let plans: Vec<&serde_json::Value> = ["plan", "plannext"].iter().filter_map(|k| s.data.get(k)).collect();
+        meetings::from_plans(&plans, s.emp_id.as_deref())
+    });
+    let now = Local::now().naive_local();
+    for m in ms {
+        let mins = (m.start - now).num_minutes();
+        let key = format!("{}{}", m.title, m.start);
+        if mins >= 0 && mins <= 10 && u.meeting_alerts.borrow_mut().insert(key) {
+            toast(u, m.title.clone(), tr!("{}-д эхэлнэ ({}-н дараа).", "Starts at {} (in {}).", m.start.format("%H:%M"), meetings::format_span(m.start - now)));
+        }
+    }
+}
+
+fn color(c: u32) -> slint::Color {
+    slint::Color::from_argb_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+macro_rules! apply_theme {
+    ($x:expr, $p:expr, $en:expr) => {{
+        let g = $x.global::<Theme>();
+        let p = &$p;
+        g.set_bg(color(p.bg)); g.set_header(color(p.header)); g.set_header_text(color(p.header_text)); g.set_header_sub(color(p.header_sub));
+        g.set_hover(color(p.hover)); g.set_text(color(p.text)); g.set_sub(color(p.sub)); g.set_line(color(p.line)); g.set_track(color(p.track));
+        g.set_accent(color(p.accent)); g.set_accent_soft(color(p.accent_soft)); g.set_good(color(p.good)); g.set_warn(color(p.warn));
+        g.set_bad(color(p.bad)); g.set_idle(color(p.idle)); g.set_chip(color(p.chip)); g.set_row_hover(color(p.row_hover));
+        $x.global::<Lang>().set_en($en);
+    }};
+}
+
+fn apply_look(u: &Ui) {
+    let (theme, en) = { let p = u.prefs.borrow(); (p.theme.clone(), p.lang == "en") };
+    i18n::set_en(en);
+    let p = themes::get(&theme);
+    views::set_palette(&p);
+    apply_theme!(u.w.month, p, en);
+    apply_theme!(u.w.today, p, en);
+    apply_theme!(u.w.week, p, en);
+    apply_theme!(u.w.next, p, en);
+    apply_theme!(u.w.pulse, p, en);
+    apply_theme!(u.toast, p, en);
+    apply_theme!(u.dialog, p, en);
+}
+
+fn apply_window_prefs(u: &Ui) {
+    let (opacity, layer) = { let p = u.prefs.borrow(); (p.opacity, p.layer.clone()) };
+    for h in u.hwnds.borrow().iter() {
+        win::set_opacity(*h, opacity);
+        win::set_topmost(*h, layer == "top");
+        if layer == "desktop" {
+            win::send_to_bottom(*h);
+        }
+    }
+}
+
+fn load_aliases(dir: &PathBuf) {
+    let map: HashMap<String, String> = std::fs::read_to_string(dir.join("names.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s.trim_start_matches('\u{feff}')).ok())
+        .and_then(|v| v.as_object().map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect()))
+        .unwrap_or_default();
+    views::ALIASES.with(|a| *a.borrow_mut() = map);
+}
+
+fn open_names(u: &Ui) {
+    let path = u.dir.join("names.json");
+    let empty = std::fs::read_to_string(&path).map(|s| s.trim().trim_start_matches('\u{feff}') == "{}" || s.trim().is_empty()).unwrap_or(true);
+    if empty {
+        let mut m = serde_json::Map::new();
+        STATE.with(|s| {
+            if let Some(arr) = s.borrow().data.get("items").and_then(|v| v["items"].as_array()) {
+                for it in arr {
+                    m.insert(views::id_text(&it["id"]), serde_json::Value::String(String::new()));
+                }
+            }
+        });
+        let _ = std::fs::write(&path, serde_json::to_string_pretty(&serde_json::Value::Object(m)).unwrap_or_default());
+    }
+    let _ = std::process::Command::new("notepad").arg(path).spawn();
+}
+
+fn show_key_dialog(u: &Ui) {
+    u.dialog.set_key(SharedString::new());
+    u.dialog.set_has_key(u.dir.join("key.dat").is_file());
+    let _ = u.dialog.show();
 }
 
 fn save(u: &Ui) {
@@ -301,7 +478,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
             arrange(u, true);
         }
         "refresh" => {
-            let _ = u.refresh_tx.send(());
+            let _ = u.refresh_tx.send(Cmd::Refresh);
         }
         "lock" => {
             let v = !u.prefs.borrow().locked;
@@ -322,6 +499,13 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
             }
         }
         "open" => open_crm("/daily"),
+        "key" => show_key_dialog(u),
+        "rename" => open_names(u),
+        "alerts" => {
+            let v = !u.prefs.borrow().alerts;
+            u.prefs.borrow_mut().alerts = v;
+            u.dirty.set(true);
+        }
         "exit" => {
             save(u);
             let _ = slint::quit_event_loop();
@@ -330,6 +514,38 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
             if let Some(i) = id.strip_prefix("w:").and_then(|s| s.parse::<usize>().ok()) {
                 let on = !visible(u, i);
                 set_visible(u, i, on);
+            } else if let Some(name) = id.strip_prefix("theme:") {
+                u.prefs.borrow_mut().theme = name.to_string();
+                apply_look(u);
+                render(u);
+                if let Some(t) = u.tray.borrow().as_ref() {
+                    tray::check_group(&t.themes, "theme:", name);
+                }
+                u.dirty.set(true);
+            } else if let Some(l) = id.strip_prefix("lang:") {
+                u.prefs.borrow_mut().lang = l.to_string();
+                apply_look(u);
+                render(u);
+                let startup = win::startup_enabled();
+                let p = u.prefs.borrow().clone();
+                *u.tray.borrow_mut() = None;
+                *u.tray.borrow_mut() = tray::build(&p, startup);
+                render(u);
+                u.dirty.set(true);
+            } else if let Some(o) = id.strip_prefix("opacity:").and_then(|s| s.parse::<u8>().ok()) {
+                u.prefs.borrow_mut().opacity = o;
+                apply_window_prefs(u);
+                if let Some(t) = u.tray.borrow().as_ref() {
+                    tray::check_group(&t.opacity, "opacity:", &o.to_string());
+                }
+                u.dirty.set(true);
+            } else if let Some(l) = id.strip_prefix("layer:") {
+                u.prefs.borrow_mut().layer = l.to_string();
+                apply_window_prefs(u);
+                if let Some(t) = u.tray.borrow().as_ref() {
+                    tray::check_group(&t.layers, "layer:", l);
+                }
+                u.dirty.set(true);
             } else if let Some(m) = id.strip_prefix("every:").and_then(|s| s.parse::<u64>().ok()) {
                 u.prefs.borrow_mut().refresh_min = m;
                 u.every.store(m, Ordering::Relaxed);
@@ -346,6 +562,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
         let p = u.prefs.borrow();
         t.lock.set_checked(p.locked);
         t.done.set_checked(p.show_done);
+        t.alerts.set_checked(p.alerts);
     }
 }
 
@@ -364,7 +581,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = crm::Settings::load();
     let prefs = Prefs::load(&settings.data_dir);
     let every = Arc::new(AtomicU64::new(prefs.refresh_min.max(1)));
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let (tx, rx) = std::sync::mpsc::channel::<Cmd>();
 
     let u = Rc::new(Ui {
         w: Widgets { month: MonthWidget::new()?, today: TodayWidget::new()?, week: WeekWidget::new()?, next: NextWidget::new()?, pulse: PulseWidget::new()? },
@@ -373,6 +590,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         prefs: RefCell::new(prefs),
         dir: settings.data_dir.clone(),
         refresh_tx: tx,
+        toast: Toast::new()?,
+        dialog: KeyDialog::new()?,
+        prev: RefCell::new(None),
+        meeting_alerts: RefCell::new(std::collections::HashSet::new()),
         every: every.clone(),
         placed: Cell::new(false),
         last_pos: RefCell::new([PhysicalPosition::default(); 5]),
@@ -383,7 +604,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     STATE.with(|s| s.borrow_mut().emp_id = settings.emp_id.clone());
 
     let key = win::read_key(&settings.data_dir.join("key.dat"));
-    let ca = settings.ca_path.clone();
+    let mut ca = settings.ca_path.clone();
     let mut emp_id = settings.emp_id.clone();
     std::thread::spawn(move || {
         let send = |m: Msg| {
@@ -409,8 +630,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 send(Msg::Done(r));
             }
-            let _ = rx.recv_timeout(Duration::from_secs(every.load(Ordering::Relaxed) * 60));
-            while rx.try_recv().is_ok() {}
+            let mut cmds = Vec::new();
+            if let Ok(c) = rx.recv_timeout(Duration::from_secs(every.load(Ordering::Relaxed) * 60)) {
+                cmds.push(c);
+            }
+            while let Ok(c) = rx.try_recv() {
+                cmds.push(c);
+            }
+            for c in cmds {
+                if let Cmd::Key(k, new_ca) = c {
+                    ca = new_ca;
+                    client = match crm::Client::new(&ca, &k) {
+                        Ok(c) => Some(c),
+                        Err(e) => {
+                            send(Msg::Done(Err(error_text(&e))));
+                            None
+                        }
+                    };
+                }
+            }
         }
     });
 
@@ -418,7 +656,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         b.on_open(|p| open_crm(&p));
         let t = u.refresh_tx.clone();
         b.on_refresh(move || {
-            let _ = t.send(());
+            let _ = t.send(Cmd::Refresh);
         });
         b.on_compact(move |_| {
             if let Some(u) = ui() {
@@ -448,8 +686,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    apply_look(&u);
+    load_aliases(&u.dir);
+    u.dialog.set_ca_path(settings.ca_path.display().to_string().into());
+    u.dialog.on_cancel(|| {
+        if let Some(u) = ui() {
+            let _ = u.dialog.hide();
+        }
+    });
+    u.dialog.on_save(|| {
+        if let Some(u) = ui() {
+            let key = u.dialog.get_key().to_string();
+            let ca = PathBuf::from(u.dialog.get_ca_path().to_string());
+            if !key.trim().is_empty() {
+                win::write_key(&u.dir.join("key.dat"), &key);
+            }
+            if let Some(k) = win::read_key(&u.dir.join("key.dat")) {
+                let _ = u.refresh_tx.send(Cmd::Key(k, ca));
+            }
+            let _ = u.dialog.hide();
+        }
+    });
+    u.toast.on_dismiss(|| {
+        if let Some(u) = ui() {
+            let _ = u.toast.hide();
+        }
+    });
+    u.toast.on_clicked(|| {
+        if let Some(u) = ui() {
+            let _ = u.toast.hide();
+        }
+        open_crm("/daily");
+    });
+    if !settings.data_dir.join("key.dat").is_file() {
+        let _ = u.dialog.show();
+    }
+
     let tick = slint::Timer::default();
-    tick.start(slint::TimerMode::Repeated, Duration::from_secs(30), render_all);
+    tick.start(slint::TimerMode::Repeated, Duration::from_secs(30), || {
+        render_all();
+        if let Some(u) = ui() {
+            check_meetings(&u);
+        }
+    });
 
     for i in 0..5 {
         let p = u.prefs.borrow().get(i);
@@ -514,6 +793,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
     }
     u.placed.set(true);
     *u.tray.borrow_mut() = tray::build(&u.prefs.borrow(), win::startup_enabled());
+    apply_window_prefs(u);
     render(u);
 
     let last = Cell::new(HWND::default());
@@ -533,7 +813,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
                     }
                 }
                 tray_icon::TrayIconEvent::DoubleClick { .. } => {
-                    let _ = u.refresh_tx.send(());
+                    let _ = u.refresh_tx.send(Cmd::Refresh);
                 }
                 _ => {}
             }
@@ -546,6 +826,9 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
             save(&u);
         }
 
+        if u.prefs.borrow().layer != "desktop" {
+            return;
+        }
         let hwnds = u.hwnds.borrow();
         let fg = win::foreground();
         if fg == last.get() {

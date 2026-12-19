@@ -8,8 +8,24 @@ use crate::{DayCol, ListRow, MonthWidget, NextWidget, PulseWidget, TodayWidget, 
 
 const DAY_FULL: [&str; 7] = ["Ням", "Даваа", "Мягмар", "Лхагва", "Пүрэв", "Баасан", "Бямба"];
 const DAY_SHORT: [&str; 7] = ["Ня", "Да", "Мя", "Лх", "Пү", "Ба", "Бя"];
+const DAY_EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH_EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MON_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 pub fn rgb(hex: u32) -> Color {
+    let hex = PAL.with(|c| {
+        let p = c.get();
+        match hex {
+            TEXT => p[0],
+            SUB => p[1],
+            ACCENT => p[2],
+            GOOD => p[3],
+            WARN => p[4],
+            BAD => p[5],
+            IDLE => IDLE_C.with(|i| i.get()),
+            other => other,
+        }
+    });
     Color::from_rgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 pub const TEXT: u32 = 0x14213D;
@@ -58,7 +74,7 @@ pub fn fmt_num(h: f64) -> String {
 }
 
 pub fn fmt_hours(h: f64) -> String {
-    format!("{} ц", fmt_num(h))
+    crate::tr!("{} ц", "{}h", fmt_num(h))
 }
 
 pub fn short_name(text: &str) -> String {
@@ -74,7 +90,9 @@ pub fn short_name(text: &str) -> String {
 }
 
 fn md(iso: &str) -> String {
-    NaiveDate::parse_from_str(iso, "%Y-%m-%d").map(|d| format!("{}.{:02}", d.month(), d.day())).unwrap_or_else(|_| iso.to_string())
+    NaiveDate::parse_from_str(iso, "%Y-%m-%d")
+        .map(|d| if crate::i18n::en() { format!("{} {}", MON_EN[d.month0() as usize], d.day()) } else { format!("{}.{:02}", d.month(), d.day()) })
+        .unwrap_or_else(|_| iso.to_string())
 }
 
 fn item_state(it: &Value) -> u8 {
@@ -129,11 +147,12 @@ fn work_days_left(data: &Data, today: NaiveDate) -> i32 {
 pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
     let now = Local::now();
     let today = now.date_naive();
-    ui.set_head_title(format!("{}-р сарын зорилт", today.month()).into());
+    let title = crate::tr!("{}-р сарын зорилт", "{} goals", if crate::i18n::en() { MONTH_EN[today.month0() as usize].to_string() } else { today.month().to_string() });
+    ui.set_head_title(title.clone().into());
     let left = work_days_left(data, today);
-    ui.set_head_sub(format!("Ажлын {} өдөр үлдсэн", left).into());
-    ui.set_compact_title(format!("{}-р сарын зорилт", today.month()).into());
-    ui.set_compact_sub(format!("· {} өдөр", left).into());
+    ui.set_head_sub(crate::tr!("Ажлын {} өдөр үлдсэн", "{} work days left", left).into());
+    ui.set_compact_title(title.into());
+    ui.set_compact_sub(crate::tr!("· {} өдөр", "· {}d left", left).into());
     let items: Vec<&Value> = data.get("items").and_then(|v| v["items"].as_array()).map(|a| a.iter().collect()).unwrap_or_default();
     if items.is_empty() {
         return;
@@ -150,19 +169,19 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
         month_frac = num(m);
     }
     ui.set_ring_text(format!("{}/{}", done.len(), items.len()).into());
-    ui.set_compact_title(format!("{}/{} дууссан", done.len(), items.len()).into());
+    ui.set_compact_title(crate::tr!("{}/{} дууссан", "{}/{} done", done.len(), items.len()).into());
     ui.set_ring_arc(arc(goal).into());
     ui.set_ring_arc_soft(arc((d + prog.len() as f64) / n).into());
-    ui.set_summary(format!("{} дууссан · {} хийгдэж буй · {} эхлээгүй", done.len(), prog.len(), todo.len()).into());
+    ui.set_summary(crate::tr!("{} дууссан · {} хийгдэж буй · {} эхлээгүй", "{} done · {} in progress · {} to do", done.len(), prog.len(), todo.len()).into());
     ui.set_month_frac(month_frac as f32);
     ui.set_goal_frac(goal as f32);
     ui.set_month_pct(format!("{:.0}%", month_frac * 100.0).into());
     ui.set_goal_pct(format!("{:.0}%", goal * 100.0).into());
     if goal + 0.05 >= month_frac {
-        ui.set_pace_text("Хэвийн явцтай".into());
+        ui.set_pace_text(crate::tr!("Хэвийн явцтай", "On pace").into());
         ui.set_pace_color(rgb(GOOD));
     } else {
-        ui.set_pace_text("Хоцорч байна".into());
+        ui.set_pace_text(crate::tr!("Хоцорч байна", "Behind pace").into());
         ui.set_pace_color(rgb(WARN));
     }
     let soon = (today + Duration::days(7)).format("%Y-%m-%d").to_string();
@@ -173,36 +192,38 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
             let dot = if item_state(it) == 1 { WARN } else { IDLE };
             let due = s(&it["devDue"]);
             let (right, rc) = if it["flags"]["overdue"].as_bool() == Some(true) {
-                ("Хугацаа хэтэрсэн".to_string(), BAD)
+                (crate::tr!("Хугацаа хэтэрсэн", "Overdue"), BAD)
             } else if !due.is_empty() {
-                (format!("{} хүртэл", md(&due)), if due <= soon { WARN } else { SUB })
+                (crate::tr!("{} хүртэл", "Due {}", md(&due)), if due <= soon { WARN } else { SUB })
             } else {
                 (s(&it["system"]), SUB)
             };
-            row(dot, &short_name(&s(&it["description"])), &right, rc, TEXT, "")
+            row(dot, &alias(&s(&it["id"]), &s(&it["description"])), &right, rc, TEXT, "")
         })
         .collect();
-    ui.set_open_title(format!("ХИЙГДЭЭГҮЙ · {}", open.len()).into());
+    ui.set_open_title(crate::tr!("ХИЙГДЭЭГҮЙ · {}", "OPEN · {}", open.len()).into());
     ui.set_open_rows(model(open));
-    let done_rows: Vec<ListRow> = done.iter().map(|it| row(GOOD, &short_name(&s(&it["description"])), "Дууссан", GOOD, SUB, "")).collect();
-    ui.set_done_title(format!("ДУУССАН · {}", done_rows.len()).into());
+    let done_word = crate::tr!("Дууссан", "Done");
+    let done_rows: Vec<ListRow> = done.iter().map(|it| row(GOOD, &alias(&s(&it["id"]), &s(&it["description"])), &done_word, GOOD, SUB, "")).collect();
+    ui.set_done_title(crate::tr!("ДУУССАН · {}", "DONE · {}", done_rows.len()).into());
     ui.set_show_done(show_done);
-    ui.set_done_link(if done_rows.is_empty() { String::new() } else if show_done { "Дууссаныг нуух".into() } else { format!("Дууссан {}-г харах", done_rows.len()) }.into());
+    ui.set_done_link(if done_rows.is_empty() { String::new() } else if show_done { crate::tr!("Дууссаныг нуух", "Hide done") } else { crate::tr!("Дууссан {}-г харах", "Show {} done", done_rows.len()) }.into());
     ui.set_done_rows(model(done_rows));
 }
 
 pub fn today(ui: &TodayWidget, data: &Data) {
     let now = Local::now().date_naive();
-    ui.set_head_sub(format!("{}, {}-р сарын {}", DAY_FULL[now.weekday().num_days_from_sunday() as usize], now.month(), now.day()).into());
-    ui.set_compact_title("Өнөөдөр".into());
-    ui.set_compact_sub("· зорилт алга".into());
+    let wd = now.weekday().num_days_from_sunday() as usize;
+    ui.set_head_sub(if crate::i18n::en() { format!("{}, {} {}", DAY_EN[wd], MON_EN[now.month0() as usize], now.day()) } else { format!("{}, {}-р сарын {}", DAY_FULL[wd], now.month(), now.day()) }.into());
+    ui.set_compact_title(crate::tr!("Өнөөдөр", "Today").into());
+    ui.set_compact_sub(crate::tr!("· зорилт алга", "· no goals yet").into());
     let Some(goals) = data.get("goals") else { return };
     let iso = now.format("%Y-%m-%d").to_string();
     let day = goals["days"].as_array().and_then(|a| a.iter().find(|d| s(&d["date"]) == iso));
     let lines: Vec<&Value> = day.and_then(|d| d["lines"].as_array()).map(|a| a.iter().collect()).unwrap_or_default();
     if lines.is_empty() {
         let kind = day.map(|d| s(&d["dayKind"])).unwrap_or_default();
-        ui.set_message(if !kind.is_empty() && kind != "work" { "Амралтын өдөр." } else { "Өнөөдрийн зорилт хараахан алга." }.into());
+        ui.set_message(if !kind.is_empty() && kind != "work" { crate::tr!("Амралтын өдөр.", "Day off. Enjoy it.") } else { crate::tr!("Өнөөдрийн зорилт хараахан алга.", "No goals for today yet.") }.into());
         return;
     }
     ui.set_message(SharedString::new());
@@ -210,9 +231,9 @@ pub fn today(ui: &TodayWidget, data: &Data) {
     let (planned, actual) = (num(&day["plannedHours"]), num(&day["actualHours"]));
     let done_n = lines.iter().filter(|l| s(&l["status"]) == "D").count();
     ui.set_actual(fmt_hours(actual).into());
-    ui.set_of_planned(format!("/ {} төлөвлөсөн", fmt_hours(planned)).into());
-    ui.set_chip_text(format!("{}/{} дууссан", done_n, lines.len()).into());
-    ui.set_compact_title(format!("{}/{} дууссан", done_n, lines.len()).into());
+    ui.set_of_planned(crate::tr!("/ {} төлөвлөсөн", "of {} planned", fmt_hours(planned)).into());
+    ui.set_chip_text(crate::tr!("{}/{} дууссан", "{}/{} done", done_n, lines.len()).into());
+    ui.set_compact_title(crate::tr!("{}/{} дууссан", "{}/{} done", done_n, lines.len()).into());
     ui.set_compact_sub(format!("· {} / {}", fmt_hours(actual), fmt_hours(planned)).into());
     ui.set_chip_color(rgb(if done_n == lines.len() { GOOD } else { ACCENT }));
     let frac = if planned > 0.0 { actual / planned } else { 0.0 };
@@ -230,7 +251,7 @@ pub fn today(ui: &TodayWidget, data: &Data) {
             } else {
                 fmt_hours(num(&l["plannedHours"]))
             };
-            row(dot, &short_name(&s(&l["title"])), &right, SUB, if st == "D" { SUB } else { TEXT }, "/daily")
+            row(dot, &alias(&s(&l["workItemId"]), &s(&l["title"])), &right, SUB, if st == "D" { SUB } else { TEXT }, "/daily")
         })
         .collect();
     ui.set_rows(model(rows));
@@ -250,7 +271,7 @@ pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
     let now = Local::now().date_naive();
     let ws = meetings::week_start(now);
     ui.set_head_sub(format!("{} – {}", md(&ws.format("%Y-%m-%d").to_string()), md(&(ws + Duration::days(4)).format("%Y-%m-%d").to_string())).into());
-    ui.set_compact_title("Энэ долоо хоног".into());
+    ui.set_compact_title(crate::tr!("Энэ долоо хоног", "This week").into());
     if data.get("goals").is_none() && data.get("plan").is_none() {
         return;
     }
@@ -262,14 +283,8 @@ pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
     if status.is_empty() {
         status = by_date(&now.format("%Y-%m-%d").to_string()).map(|d| s(&d["planStatus"])).unwrap_or_default();
     }
-    let (label, hint, color) = match status.as_str() {
-        "D" => ("Ноорог", "Илгээгээгүй. Батлуулахаар илгээнэ үү.", WARN),
-        "S" => ("Илгээсэн", "Батлагдахыг хүлээж байна.", ACCENT),
-        "A" => ("Батлагдсан", "Энэ долоо хоног бэлэн.", GOOD),
-        "R" => ("Буцаагдсан", "Засаад дахин илгээнэ үү.", BAD),
-        _ => ("Төлөвлөгөөгүй", "Энэ долоо хоногт төлөвлөгөө алга.", BAD),
-    };
-    ui.set_chip_text(label.into());
+    let (label, hint, color) = plan_status(&status);
+    ui.set_chip_text(label.clone().into());
     ui.set_chip_color(rgb(color));
     ui.set_hint(hint.into());
     let (mut tp, mut ta) = (0.0, 0.0);
@@ -284,30 +299,30 @@ pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
             DayCol {
                 planned: p as f32,
                 logged: a as f32,
-                dow: DAY_SHORT[date.weekday().num_days_from_sunday() as usize].into(),
-                label: if off { "Амралт".to_string() } else { format!("{}/{}", fmt_num(a), fmt_num(p)) }.into(),
+                dow: if crate::i18n::en() { DAY_EN[date.weekday().num_days_from_sunday() as usize] } else { DAY_SHORT[date.weekday().num_days_from_sunday() as usize] }.into(),
+                label: if off { crate::tr!("Амралт", "Off") } else { format!("{}/{}", fmt_num(a), fmt_num(p)) }.into(),
                 today: date == now,
             }
         })
         .collect();
     ui.set_days(model(cols));
     let cap = emp.map(|e| num(&e["capacityHours"])).filter(|c| *c > 0.0).unwrap_or(40.0);
-    ui.set_planned_text(format!("Төлөвлөсөн {}/{}", fmt_num(tp), fmt_hours(cap)).into());
-    ui.set_logged_text(format!("Гүйцэтгэл {}", fmt_hours(ta)).into());
-    ui.set_compact_title(format!("Төлөвлөгөө: {}", label).into());
+    ui.set_planned_text(crate::tr!("Төлөвлөсөн {}/{}", "Planned {}/{}", fmt_num(tp), fmt_hours(cap)).into());
+    ui.set_logged_text(crate::tr!("Гүйцэтгэл {}", "Logged {}", fmt_hours(ta)).into());
+    ui.set_compact_title(crate::tr!("Төлөвлөгөө: {}", "Plan: {}", label).into());
     ui.set_compact_sub(format!("· {}/{}", fmt_num(tp), fmt_hours(cap)).into());
 }
 
 pub fn next(ui: &NextWidget, data: &Data, emp_id: Option<&str>) {
-    ui.set_compact_title("Удахгүй".into());
-    ui.set_compact_sub("· хурал алга".into());
+    ui.set_compact_title(crate::tr!("Удахгүй", "Up next").into());
+    ui.set_compact_sub(crate::tr!("· хурал алга", "· nothing coming up").into());
     let plans: Vec<&Value> = ["plan", "plannext"].iter().filter_map(|k| data.get(k)).collect();
     if plans.is_empty() {
         return;
     }
     let ms = meetings::from_plans(&plans, emp_id);
     match meetings::view(&ms) {
-        None => ui.set_message("Ойрын хурал алга.".into()),
+        None => ui.set_message(crate::tr!("Ойрын хурал алга.", "No meetings coming up.").into()),
         Some(v) => {
             ui.set_message(SharedString::new());
             ui.set_compact_title(v.title.clone().into());
@@ -334,8 +349,8 @@ pub fn pulse(ui: &PulseWidget, data: &Data) {
     let log_w = data.get("logweek").map(|l| num(&l["total"]) as i64).unwrap_or(0);
     let log_t = data.get("logtoday").map(|l| num(&l["count"]) as i64).unwrap_or(0);
     ui.set_inbox(inbox_n.to_string().into());
-    ui.set_compact_title(format!("Ирсэн {}", inbox_n).into());
-    ui.set_compact_sub(format!("· {} уншаагүй · {} лог", unread, log_w).into());
+    ui.set_compact_title(crate::tr!("Ирсэн {}", "Inbox {}", inbox_n).into());
+    ui.set_compact_sub(crate::tr!("· {} уншаагүй · {} лог", "· {} unread · {} logs", unread, log_w).into());
     ui.set_unread(unread.to_string().into());
     ui.set_overdue(overdue.to_string().into());
     ui.set_logs(log_w.to_string().into());
@@ -345,7 +360,7 @@ pub fn pulse(ui: &PulseWidget, data: &Data) {
     ui.set_logs_color(rgb(if log_t > 0 { GOOD } else { TEXT }));
     let now = Local::now();
     let work = now.weekday().num_days_from_monday() < 5;
-    ui.set_warning(if work && log_t == 0 && now.hour() >= 14 { "Өнөөдөр лог бичээгүй байна. Ажлын хэсэг дуусахад бичээрэй." } else { "" }.into());
+    ui.set_warning(if work && log_t == 0 && now.hour() >= 14 { crate::tr!("Өнөөдөр лог бичээгүй байна. Ажлын хэсэг дуусахад бичээрэй.", "No dev log today yet. Add one when you finish a piece of work.") } else { String::new() }.into());
     let notes: Vec<ListRow> = data
         .get("notes")
         .and_then(|n| n["notifications"].as_array())
@@ -363,4 +378,37 @@ pub fn pulse(ui: &PulseWidget, data: &Data) {
         })
         .unwrap_or_default();
     ui.set_notes(model(notes));
+}
+
+pub fn plan_status(code: &str) -> (String, String, u32) {
+    let (mn, mh, en, eh, c) = match code {
+        "D" => ("Ноорог", "Илгээгээгүй. Батлуулахаар илгээнэ үү.", "Draft", "Not sent yet. Send it for approval.", WARN),
+        "S" => ("Илгээсэн", "Батлагдахыг хүлээж байна.", "Sent", "Waiting for approval.", ACCENT),
+        "A" => ("Батлагдсан", "Энэ долоо хоног бэлэн.", "Approved", "All set for this week.", GOOD),
+        "R" => ("Буцаагдсан", "Засаад дахин илгээнэ үү.", "Returned", "Fix it and send it again.", BAD),
+        _ => ("Төлөвлөгөөгүй", "Энэ долоо хоногт төлөвлөгөө алга.", "No plan", "No plan for this week yet.", BAD),
+    };
+    if crate::i18n::en() { (en.into(), eh.into(), c) } else { (mn.into(), mh.into(), c) }
+}
+
+thread_local! {
+    pub static ALIASES: std::cell::RefCell<std::collections::HashMap<String, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+pub fn alias(id: &str, text: &str) -> String {
+    ALIASES.with(|a| a.borrow().get(id).filter(|v| !v.is_empty()).cloned()).unwrap_or_else(|| short_name(text))
+}
+
+pub fn id_text(v: &Value) -> String {
+    s(v)
+}
+
+thread_local! {
+    static PAL: std::cell::Cell<[u32; 6]> = const { std::cell::Cell::new([TEXT, SUB, ACCENT, GOOD, WARN, BAD]) };
+    static IDLE_C: std::cell::Cell<u32> = const { std::cell::Cell::new(IDLE) };
+}
+
+pub fn set_palette(p: &crate::themes::Palette) {
+    PAL.with(|c| c.set([p.text & 0xFFFFFF, p.sub & 0xFFFFFF, p.accent & 0xFFFFFF, p.good & 0xFFFFFF, p.warn & 0xFFFFFF, p.bad & 0xFFFFFF]));
+    IDLE_C.with(|c| c.set(p.idle & 0xFFFFFF));
 }

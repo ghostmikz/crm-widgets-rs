@@ -21,12 +21,17 @@ pub struct Prefs {
     pub refresh_min: u64,
     pub locked: bool,
     pub manual: bool,
+    pub lang: String,
+    pub theme: String,
+    pub opacity: u8,
+    pub layer: String,
+    pub alerts: bool,
     pub widgets: BTreeMap<String, WidgetPrefs>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { show_done: false, refresh_min: 5, locked: false, manual: false, widgets: BTreeMap::new() }
+        Prefs { show_done: false, refresh_min: 5, locked: false, manual: false, lang: "mn".into(), theme: "Ocean".into(), opacity: 100, layer: "desktop".into(), alerts: true, widgets: BTreeMap::new() }
     }
 }
 
@@ -36,7 +41,7 @@ impl Prefs {
     }
 
     pub fn load(dir: &PathBuf) -> Prefs {
-        std::fs::read_to_string(Self::path(dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        std::fs::read_to_string(Self::path(dir)).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()).unwrap_or_default()
     }
 
     pub fn save(&self, dir: &PathBuf) {

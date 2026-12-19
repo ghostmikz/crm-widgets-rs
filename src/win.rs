@@ -138,3 +138,39 @@ pub fn virtual_screen() -> (i32, i32, i32, i32) {
         )
     }
 }
+
+pub fn write_key(path: &Path, key: &str) -> bool {
+    use windows::Win32::Security::Cryptography::CryptProtectData;
+    let wide: Vec<u8> = key.trim().encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+    let input = CRYPT_INTEGER_BLOB { cbData: wide.len() as u32, pbData: wide.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        if CryptProtectData(&input, PCWSTR::null(), None, None, None, 0, &mut output).is_err() {
+            return false;
+        }
+        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let _ = LocalFree(Some(HLOCAL(output.pbData as _)));
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::write(path, hex).is_ok()
+    }
+}
+
+pub fn set_opacity(h: HWND, pct: u8) {
+    use windows::Win32::Foundation::COLORREF;
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if pct >= 100 {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+        } else {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), (pct as u32 * 255 / 100) as u8, LWA_ALPHA);
+        }
+    }
+}
+
+pub fn set_topmost(h: HWND, on: bool) {
+    unsafe { let _ = SetWindowPos(h, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, NO_MOVE); }
+}

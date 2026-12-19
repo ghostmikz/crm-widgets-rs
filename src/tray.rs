@@ -3,59 +3,99 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::prefs::Prefs;
 
-pub const NAMES: [&str; 5] = ["Сарын зорилт", "Өнөөдөр", "Энэ долоо хоног", "Удахгүй", "Мэдэгдэл ба лог"];
 pub const EVERY: [u64; 4] = [2, 5, 10, 15];
+pub const OPACITY: [u8; 3] = [100, 90, 75];
+pub const LAYERS: [&str; 3] = ["desktop", "normal", "top"];
+
+pub fn names() -> [String; 5] {
+    [
+        crate::tr!("Сарын зорилт", "Month goals"),
+        crate::tr!("Өнөөдөр", "Today"),
+        crate::tr!("Энэ долоо хоног", "This week"),
+        crate::tr!("Удахгүй", "Up next"),
+        crate::tr!("Мэдэгдэл ба лог", "Inbox & log"),
+    ]
+}
 
 pub struct Tray {
     pub icon: TrayIcon,
     pub menu: Menu,
     pub widgets: Vec<CheckMenuItem>,
     pub every: Vec<CheckMenuItem>,
+    pub themes: Vec<CheckMenuItem>,
+    pub langs: Vec<CheckMenuItem>,
+    pub opacity: Vec<CheckMenuItem>,
+    pub layers: Vec<CheckMenuItem>,
     pub lock: CheckMenuItem,
     pub done: CheckMenuItem,
+    pub alerts: CheckMenuItem,
     pub startup: CheckMenuItem,
     last_sig: String,
 }
 
+fn sub(title: String, items: &[CheckMenuItem]) -> Submenu {
+    let s = Submenu::new(title, true);
+    for i in items {
+        let _ = s.append(i);
+    }
+    s
+}
+
 pub fn build(p: &Prefs, startup_on: bool) -> Option<Tray> {
     let menu = Menu::new();
-    let widgets: Vec<CheckMenuItem> = (0..5).map(|i| CheckMenuItem::with_id(format!("w:{i}"), NAMES[i], true, !p.get(i).hidden, None)).collect();
-    let wsub = Submenu::new("Виджетүүд", true);
-    for w in &widgets {
-        let _ = wsub.append(w);
-    }
-    let every: Vec<CheckMenuItem> = EVERY.iter().map(|m| CheckMenuItem::with_id(format!("every:{m}"), format!("{m} минут"), true, p.refresh_min == *m, None)).collect();
-    let esub = Submenu::new("Шинэчлэх давтамж", true);
-    for e in &every {
-        let _ = esub.append(e);
-    }
-    let lock = CheckMenuItem::with_id("lock", "Байрлал түгжих", true, p.locked, None);
-    let done = CheckMenuItem::with_id("done", "Дууссан зорилт харуулах", true, p.show_done, None);
-    let startup = CheckMenuItem::with_id("startup", "Windows асахад нээх", true, startup_on, None);
+    let names = names();
+    let widgets: Vec<CheckMenuItem> = (0..5).map(|i| CheckMenuItem::with_id(format!("w:{i}"), &names[i], true, !p.get(i).hidden, None)).collect();
+    let every: Vec<CheckMenuItem> = EVERY.iter().map(|m| CheckMenuItem::with_id(format!("every:{m}"), crate::tr!("{} минут", "{} minutes", m), true, p.refresh_min == *m, None)).collect();
+    let themes: Vec<CheckMenuItem> = crate::themes::NAMES.iter().map(|n| CheckMenuItem::with_id(format!("theme:{n}"), *n, true, p.theme == *n, None)).collect();
+    let langs = vec![
+        CheckMenuItem::with_id("lang:mn", "Монгол", true, p.lang != "en", None),
+        CheckMenuItem::with_id("lang:en", "English", true, p.lang == "en", None),
+    ];
+    let opacity: Vec<CheckMenuItem> = OPACITY.iter().map(|o| CheckMenuItem::with_id(format!("opacity:{o}"), format!("{o}%"), true, p.opacity == *o, None)).collect();
+    let layer_names = [crate::tr!("Ширээний дэлгэц дээр (цонхны ард)", "On the desktop (behind windows)"), crate::tr!("Энгийн цонх", "Normal window"), crate::tr!("Үргэлж дээр", "Always on top")];
+    let layers: Vec<CheckMenuItem> = LAYERS.iter().enumerate().map(|(k, l)| CheckMenuItem::with_id(format!("layer:{l}"), &layer_names[k], true, p.layer == *l, None)).collect();
+    let lock = CheckMenuItem::with_id("lock", crate::tr!("Байрлал түгжих", "Lock position"), true, p.locked, None);
+    let done = CheckMenuItem::with_id("done", crate::tr!("Дууссан зорилт харуулах", "Show done goals"), true, p.show_done, None);
+    let alerts = CheckMenuItem::with_id("alerts", crate::tr!("Мэдэгдэл гаргах", "Pop-up alerts"), true, p.alerts, None);
+    let startup = CheckMenuItem::with_id("startup", crate::tr!("Windows асахад нээх", "Start with Windows"), true, startup_on, None);
     let _ = menu.append_items(&[
-        &wsub,
-        &MenuItem::with_id("small-all", "Бүгдийг жижигрүүлэх", true, None),
-        &MenuItem::with_id("expand-all", "Бүгдийг томруулах", true, None),
-        &MenuItem::with_id("arrange", "Виджетүүдийг цэгцлэх", true, None),
+        &sub(crate::tr!("Виджетүүд", "Widgets"), &widgets),
+        &MenuItem::with_id("small-all", crate::tr!("Бүгдийг жижигрүүлэх", "Make all small"), true, None),
+        &MenuItem::with_id("expand-all", crate::tr!("Бүгдийг томруулах", "Expand all"), true, None),
+        &MenuItem::with_id("arrange", crate::tr!("Виджетүүдийг цэгцлэх", "Arrange widgets"), true, None),
         &PredefinedMenuItem::separator(),
-        &MenuItem::with_id("refresh", "Одоо шинэчлэх", true, None),
-        &esub,
+        &sub(crate::tr!("Загвар", "Theme"), &themes),
+        &sub(crate::tr!("Тунгалаг", "Opacity"), &opacity),
+        &sub(crate::tr!("Байршил", "Layer"), &layers),
+        &sub("Хэл / Language".into(), &langs),
+        &PredefinedMenuItem::separator(),
+        &MenuItem::with_id("refresh", crate::tr!("Одоо шинэчлэх", "Refresh now"), true, None),
+        &sub(crate::tr!("Шинэчлэх давтамж", "Refresh every"), &every),
         &PredefinedMenuItem::separator(),
         &lock,
+        &alerts,
         &done,
         &startup,
         &PredefinedMenuItem::separator(),
-        &MenuItem::with_id("open", "CRM нээх", true, None),
-        &MenuItem::with_id("exit", "Гарах", true, None),
+        &MenuItem::with_id("open", crate::tr!("CRM нээх", "Open CRM"), true, None),
+        &MenuItem::with_id("key", crate::tr!("CRM түлхүүр…", "CRM key…"), true, None),
+        &MenuItem::with_id("rename", crate::tr!("Зорилтын нэр өөрчлөх…", "Rename goals…"), true, None),
+        &MenuItem::with_id("exit", crate::tr!("Гарах", "Exit"), true, None),
     ]);
     let icon = TrayIconBuilder::new()
         .with_menu(Box::new(menu.clone()))
         .with_menu_on_left_click(false)
         .with_tooltip("CRM")
-        .with_icon(draw(0, 0, Status::Idle))
+        .with_icon(draw(0, 0, Status::Idle, 0xFF1F5FD6))
         .build()
         .ok()?;
-    Some(Tray { icon, menu, widgets, every, lock, done, startup, last_sig: String::new() })
+    Some(Tray { icon, menu, widgets, every, themes, langs, opacity, layers, lock, done, alerts, startup, last_sig: String::new() })
+}
+
+pub fn check_group(items: &[CheckMenuItem], prefix: &str, value: &str) {
+    for i in items {
+        i.set_checked(i.id().as_ref() == format!("{prefix}{value}"));
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -66,18 +106,18 @@ pub enum Status {
 }
 
 impl Tray {
-    pub fn update(&mut self, done: usize, total: usize, status: Status, tip: &str) {
-        let sig = format!("{done}/{total}/{}/{tip}", status as u8);
+    pub fn update(&mut self, done: usize, total: usize, status: Status, tip: &str, accent: u32) {
+        let sig = format!("{done}/{total}/{}/{tip}/{accent}", status as u8);
         if sig == self.last_sig {
             return;
         }
         self.last_sig = sig;
-        let _ = self.icon.set_icon(Some(draw(done, total, status)));
+        let _ = self.icon.set_icon(Some(draw(done, total, status, accent)));
         let _ = self.icon.set_tooltip(Some(tip));
     }
 }
 
-fn draw(done: usize, total: usize, status: Status) -> Icon {
+fn draw(done: usize, total: usize, status: Status, accent: u32) -> Icon {
     const N: usize = 32;
     let mut px = vec![0u8; N * N * 4];
     let frac = if total > 0 { done as f64 / total as f64 } else { 0.0 };
@@ -92,11 +132,11 @@ fn draw(done: usize, total: usize, status: Status) -> Icon {
             let r = (dx * dx + dy * dy).sqrt();
             let mut c = [0u8, 0, 0, 0];
             if r <= 15.0 {
-                c = [0x1F, 0x5F, 0xD6, 255];
+                c = [(accent >> 16) as u8, (accent >> 8) as u8, accent as u8, 255];
             }
             if (r - 9.0).abs() <= 2.0 {
                 let ang = (dx.atan2(-dy) / (2.0 * std::f64::consts::PI) + 1.0) % 1.0;
-                c = if ang < frac { [255, 255, 255, 255] } else { [0x8F, 0xAF, 0xEA, 255] };
+                c = if ang < frac { [255, 255, 255, 255] } else { [((accent >> 16) as u8 / 2).saturating_add(110), ((accent >> 8) as u8 / 2).saturating_add(110), (accent as u8 / 2).saturating_add(110), 255] };
             }
             if r <= 3.0 {
                 c = [dot[0], dot[1], dot[2], 255];

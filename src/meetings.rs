@@ -2,6 +2,7 @@ use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime};
 use serde_json::Value;
 
 const DAY_FULL: [&str; 7] = ["Ням", "Даваа", "Мягмар", "Лхагва", "Пүрэв", "Баасан", "Бямба"];
+const DAY_EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 #[derive(Clone, Debug)]
 pub struct Meeting {
@@ -58,29 +59,31 @@ pub fn from_plans(plans: &[&Value], emp_id: Option<&str>) -> Vec<Meeting> {
 pub fn format_when(t: NaiveDateTime, now: NaiveDateTime) -> String {
     let hm = t.format("%H:%M");
     if t.date() == now.date() {
-        format!("Өнөөдөр {hm}")
+        crate::tr!("Өнөөдөр {}", "Today {}", hm)
     } else if t.date() == now.date() + Duration::days(1) {
-        format!("Маргааш {hm}")
+        crate::tr!("Маргааш {}", "Tomorrow {}", hm)
     } else {
-        format!("{} {hm}", DAY_FULL[t.weekday().num_days_from_sunday() as usize])
+        let d = t.weekday().num_days_from_sunday() as usize;
+        crate::tr!("{} {}", "{} {}", if crate::i18n::en() { DAY_EN[d] } else { DAY_FULL[d] }, hm)
     }
 }
 
 pub fn format_span(s: Duration) -> String {
     let m = (s.num_seconds() as f64 / 60.0).ceil() as i64;
+    let (um, uh, ud) = if crate::i18n::en() { ("min", "h", "d") } else { ("мин", "ц", "хоног") };
     if m < 60 {
-        return format!("{m} мин");
+        return format!("{m} {um}");
     }
     let (h, r) = (m / 60, m % 60);
     if h < 24 {
-        return if r == 0 { format!("{h} ц") } else { format!("{h} ц {r} мин") };
+        return if r == 0 { format!("{h} {uh}") } else { format!("{h} {uh} {r} {um}") };
     }
-    format!("{} хоног {} ц", h / 24, h % 24)
+    format!("{} {ud} {} {uh}", h / 24, h % 24)
 }
 
 pub fn format_hours(h: f64) -> String {
     let s = format!("{h:.1}");
-    format!("{} ц", s.trim_end_matches(".0"))
+    crate::tr!("{} ц", "{}h", s.trim_end_matches(".0"))
 }
 
 pub struct View {
@@ -99,17 +102,17 @@ pub fn view(meetings: &[Meeting]) -> Option<View> {
     let when = format!("{} – {} · {}", format_when(m.start, now), m.end.format("%H:%M"), format_hours(m.hours));
     let (countdown, sub, color);
     if m.start <= now {
-        countdown = "Одоо".to_string();
-        sub = format!("{}-н дараа дуусна", format_span(m.end - now));
+        countdown = crate::tr!("Одоо", "Now");
+        sub = crate::tr!("{}-н дараа дуусна", "ends in {}", format_span(m.end - now));
         color = 0x2E9E5B;
     } else {
         let span = m.start - now;
         if span.num_hours() >= 24 {
             countdown = format_when(m.start, now);
-            sub = "дараагийн хурал".to_string();
+            sub = crate::tr!("дараагийн хурал", "next meeting");
         } else {
-            countdown = format!("{}-н дараа", format_span(span));
-            sub = format!("{} эхэлнэ", format_when(m.start, now));
+            countdown = crate::tr!("{}-н дараа", "in {}", format_span(span));
+            sub = crate::tr!("{} эхэлнэ", "starts {}", format_when(m.start, now));
         }
         color = if span.num_minutes() <= 10 { 0xE08A1E } else { 0x1F5FD6 };
     }
