@@ -102,3 +102,39 @@ pub fn start_drag(h: HWND) {
 pub fn trim_memory() {
     unsafe { let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX); }
 }
+
+const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const RUN_NAME: PCWSTR = w!("CRM widgets");
+
+pub fn startup_enabled() -> bool {
+    use windows::Win32::System::Registry::*;
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, RRF_RT_REG_SZ, None, None, None).is_ok() }
+}
+
+pub fn set_startup(on: bool) {
+    use windows::Win32::System::Registry::*;
+    unsafe {
+        if on {
+            let exe = std::env::current_exe().unwrap_or_default();
+            let v: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
+            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, REG_SZ.0, Some(v.as_ptr() as _), (v.len() * 2) as u32);
+        } else {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME);
+        }
+    }
+}
+
+pub fn bring_to_front(h: HWND) {
+    unsafe { let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, NO_MOVE); }
+}
+
+pub fn virtual_screen() -> (i32, i32, i32, i32) {
+    unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    }
+}

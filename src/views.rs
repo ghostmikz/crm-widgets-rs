@@ -130,7 +130,10 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
     let now = Local::now();
     let today = now.date_naive();
     ui.set_head_title(format!("{}-р сарын зорилт", today.month()).into());
-    ui.set_head_sub(format!("Ажлын {} өдөр үлдсэн", work_days_left(data, today)).into());
+    let left = work_days_left(data, today);
+    ui.set_head_sub(format!("Ажлын {} өдөр үлдсэн", left).into());
+    ui.set_compact_title(format!("{}-р сарын зорилт", today.month()).into());
+    ui.set_compact_sub(format!("· {} өдөр", left).into());
     let items: Vec<&Value> = data.get("items").and_then(|v| v["items"].as_array()).map(|a| a.iter().collect()).unwrap_or_default();
     if items.is_empty() {
         return;
@@ -147,6 +150,7 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
         month_frac = num(m);
     }
     ui.set_ring_text(format!("{}/{}", done.len(), items.len()).into());
+    ui.set_compact_title(format!("{}/{} дууссан", done.len(), items.len()).into());
     ui.set_ring_arc(arc(goal).into());
     ui.set_ring_arc_soft(arc((d + prog.len() as f64) / n).into());
     ui.set_summary(format!("{} дууссан · {} хийгдэж буй · {} эхлээгүй", done.len(), prog.len(), todo.len()).into());
@@ -190,6 +194,8 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
 pub fn today(ui: &TodayWidget, data: &Data) {
     let now = Local::now().date_naive();
     ui.set_head_sub(format!("{}, {}-р сарын {}", DAY_FULL[now.weekday().num_days_from_sunday() as usize], now.month(), now.day()).into());
+    ui.set_compact_title("Өнөөдөр".into());
+    ui.set_compact_sub("· зорилт алга".into());
     let Some(goals) = data.get("goals") else { return };
     let iso = now.format("%Y-%m-%d").to_string();
     let day = goals["days"].as_array().and_then(|a| a.iter().find(|d| s(&d["date"]) == iso));
@@ -206,6 +212,8 @@ pub fn today(ui: &TodayWidget, data: &Data) {
     ui.set_actual(fmt_hours(actual).into());
     ui.set_of_planned(format!("/ {} төлөвлөсөн", fmt_hours(planned)).into());
     ui.set_chip_text(format!("{}/{} дууссан", done_n, lines.len()).into());
+    ui.set_compact_title(format!("{}/{} дууссан", done_n, lines.len()).into());
+    ui.set_compact_sub(format!("· {} / {}", fmt_hours(actual), fmt_hours(planned)).into());
     ui.set_chip_color(rgb(if done_n == lines.len() { GOOD } else { ACCENT }));
     let frac = if planned > 0.0 { actual / planned } else { 0.0 };
     ui.set_frac(frac as f32);
@@ -242,6 +250,7 @@ pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
     let now = Local::now().date_naive();
     let ws = meetings::week_start(now);
     ui.set_head_sub(format!("{} – {}", md(&ws.format("%Y-%m-%d").to_string()), md(&(ws + Duration::days(4)).format("%Y-%m-%d").to_string())).into());
+    ui.set_compact_title("Энэ долоо хоног".into());
     if data.get("goals").is_none() && data.get("plan").is_none() {
         return;
     }
@@ -285,9 +294,13 @@ pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
     let cap = emp.map(|e| num(&e["capacityHours"])).filter(|c| *c > 0.0).unwrap_or(40.0);
     ui.set_planned_text(format!("Төлөвлөсөн {}/{}", fmt_num(tp), fmt_hours(cap)).into());
     ui.set_logged_text(format!("Гүйцэтгэл {}", fmt_hours(ta)).into());
+    ui.set_compact_title(format!("Төлөвлөгөө: {}", label).into());
+    ui.set_compact_sub(format!("· {}/{}", fmt_num(tp), fmt_hours(cap)).into());
 }
 
 pub fn next(ui: &NextWidget, data: &Data, emp_id: Option<&str>) {
+    ui.set_compact_title("Удахгүй".into());
+    ui.set_compact_sub("· хурал алга".into());
     let plans: Vec<&Value> = ["plan", "plannext"].iter().filter_map(|k| data.get(k)).collect();
     if plans.is_empty() {
         return;
@@ -297,6 +310,8 @@ pub fn next(ui: &NextWidget, data: &Data, emp_id: Option<&str>) {
         None => ui.set_message("Ойрын хурал алга.".into()),
         Some(v) => {
             ui.set_message(SharedString::new());
+            ui.set_compact_title(v.title.clone().into());
+            ui.set_compact_sub(format!("· {}", v.countdown).into());
             ui.set_meeting_title(v.title.into());
             ui.set_when_text(v.when.into());
             ui.set_countdown(v.countdown.into());
@@ -319,6 +334,8 @@ pub fn pulse(ui: &PulseWidget, data: &Data) {
     let log_w = data.get("logweek").map(|l| num(&l["total"]) as i64).unwrap_or(0);
     let log_t = data.get("logtoday").map(|l| num(&l["count"]) as i64).unwrap_or(0);
     ui.set_inbox(inbox_n.to_string().into());
+    ui.set_compact_title(format!("Ирсэн {}", inbox_n).into());
+    ui.set_compact_sub(format!("· {} уншаагүй · {} лог", unread, log_w).into());
     ui.set_unread(unread.to_string().into());
     ui.set_overdue(overdue.to_string().into());
     ui.set_logs(log_w.to_string().into());

@@ -22,6 +22,8 @@ export global Bridge {
     callback open(string);
     callback refresh();
     callback drag(int);
+    callback compact(int);
+    callback menu(int);
 }
 
 export struct ListRow {
@@ -62,8 +64,11 @@ component Header inherits Rectangle {
     in property <string> sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> compact;
+    in property <string> compact-title;
+    in property <string> compact-sub;
     background: Theme.header;
-    height: 52px;
+    height: root.compact ? 42px : 52px;
 
     drag := TouchArea {
         pointer-event(e) => {
@@ -71,6 +76,7 @@ component Header inherits Rectangle {
                 Bridge.drag(root.index);
             }
         }
+        double-clicked => { Bridge.compact(root.index); }
     }
 
     HorizontalLayout {
@@ -85,7 +91,27 @@ component Header inherits Rectangle {
             color: Theme.header-text;
             vertical-alignment: center;
         }
-        VerticalLayout {
+        if root.compact: HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text {
+                text: root.compact-title;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.header-text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.compact-sub;
+                font-size: 12px;
+                color: Theme.header-sub;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        if !root.compact: VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
             Text {
@@ -113,10 +139,22 @@ component Header inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            IconButton {
-                glyph: "\u{E72C}";
-                opacity: drag.has-hover ? 1.0 : 0.6;
-                clicked => { Bridge.refresh(); }
+            HorizontalLayout {
+                IconButton {
+                    glyph: "\u{E72C}";
+                    opacity: drag.has-hover ? 1.0 : 0.6;
+                    clicked => { Bridge.refresh(); }
+                }
+                IconButton {
+                    glyph: root.compact ? "\u{E70D}" : "\u{E70E}";
+                    opacity: drag.has-hover ? 1.0 : 0.6;
+                    clicked => { Bridge.compact(root.index); }
+                }
+                IconButton {
+                    glyph: "\u{E712}";
+                    opacity: drag.has-hover ? 1.0 : 0.6;
+                    clicked => { Bridge.menu(root.index); }
+                }
             }
         }
     }
@@ -262,6 +300,11 @@ export component MonthWidget inherits Card {
     in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> compact;
+    in property <string> compact-title;
+    in property <string> compact-sub;
+    min-height: lay.preferred-height;
+    max-height: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> ring-text;
@@ -281,10 +324,10 @@ export component MonthWidget inherits Card {
     in property <bool> show-done;
     in property <string> done-link;
 
-    VerticalLayout {
-        Header { index: 0; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
+    lay := VerticalLayout {
+        Header { index: 0; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        VerticalLayout {
+        if !root.compact: VerticalLayout {
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -377,6 +420,11 @@ export component TodayWidget inherits Card {
     in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> compact;
+    in property <string> compact-title;
+    in property <string> compact-sub;
+    min-height: lay.preferred-height;
+    max-height: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> actual;
@@ -387,10 +435,10 @@ export component TodayWidget inherits Card {
     in property <color> bar-color;
     in property <[ListRow]> rows;
 
-    VerticalLayout {
-        Header { index: 1; icon: "\u{E706}"; title: "Өнөөдөр"; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
+    lay := VerticalLayout {
+        Header { index: 1; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E706}"; title: "Өнөөдөр"; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        VerticalLayout {
+        if !root.compact: VerticalLayout {
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -434,6 +482,11 @@ export component WeekWidget inherits Card {
     in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> compact;
+    in property <string> compact-title;
+    in property <string> compact-sub;
+    min-height: lay.preferred-height;
+    max-height: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> chip-text;
@@ -443,10 +496,10 @@ export component WeekWidget inherits Card {
     in property <string> planned-text;
     in property <string> logged-text;
 
-    VerticalLayout {
-        Header { index: 2; icon: "\u{E787}"; title: "Энэ долоо хоног"; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
+    lay := VerticalLayout {
+        Header { index: 2; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E787}"; title: "Энэ долоо хоног"; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        VerticalLayout {
+        if !root.compact: VerticalLayout {
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -513,6 +566,11 @@ export component NextWidget inherits Card {
     title: "CRM: Удахгүй";
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> compact;
+    in property <string> compact-title;
+    in property <string> compact-sub;
+    min-height: lay.preferred-height;
+    max-height: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> meeting-title;
@@ -522,10 +580,10 @@ export component NextWidget inherits Card {
     in property <color> countdown-color: Theme.accent;
     in property <[ListRow]> later;
 
-    VerticalLayout {
-        Header { index: 3; icon: "\u{E823}"; title: "Удахгүй"; sub: "Хурал"; live-ok: root.live-ok; loading: root.loading; }
+    lay := VerticalLayout {
+        Header { index: 3; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E823}"; title: "Удахгүй"; sub: "Хурал"; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        VerticalLayout {
+        if !root.compact: VerticalLayout {
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -585,6 +643,11 @@ export component PulseWidget inherits Card {
     title: "CRM: Мэдэгдэл ба лог";
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> compact;
+    in property <string> compact-title;
+    in property <string> compact-sub;
+    min-height: lay.preferred-height;
+    max-height: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> inbox;
@@ -598,10 +661,10 @@ export component PulseWidget inherits Card {
     in property <string> warning;
     in property <[ListRow]> notes;
 
-    VerticalLayout {
-        Header { index: 4; icon: "\u{E715}"; title: "Мэдэгдэл ба лог"; sub: "Таныг хүлээж буй"; live-ok: root.live-ok; loading: root.loading; }
+    lay := VerticalLayout {
+        Header { index: 4; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E715}"; title: "Мэдэгдэл ба лог"; sub: "Таныг хүлээж буй"; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        VerticalLayout {
+        if !root.compact: VerticalLayout {
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
