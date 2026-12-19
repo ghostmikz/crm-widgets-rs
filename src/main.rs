@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{Local, NaiveDateTime};
+use chrono::{Datelike, Local, NaiveDateTime};
 use slint::{ComponentHandle, PhysicalPosition, SharedString};
 use windows::Win32::Foundation::HWND;
 
@@ -119,7 +119,10 @@ struct Ui {
     last_h: RefCell<[u32; 5]>,
     dirty: Cell<bool>,
     anims: RefCell<Vec<Option<slint::Timer>>>,
-    shaped: RefCell<[u32; 5]>,
+    shaped: RefCell<[(u32, u32); 5]>,
+    work_area: Cell<(i32, i32, i32, i32)>,
+    last_tick: Cell<Option<std::time::SystemTime>>,
+    day: Cell<u32>,
 }
 
 thread_local! {
@@ -520,9 +523,9 @@ fn apply_size(u: &Ui, i: usize, h: u32) {
         log(&format!("size {i} -> {h} (pref {})", u.w.pref_h(i)));
     }
     if let Some(hwnd) = u.hwnds.borrow().get(i) {
-        if u.shaped.borrow()[i] != h {
+        if u.shaped.borrow()[i] != (w, h) {
             win::round_corners(*hwnd, w as i32, h as i32, (14.0 * scale).round() as i32);
-            u.shaped.borrow_mut()[i] = h;
+            u.shaped.borrow_mut()[i] = (w, h);
         }
     }
 }
@@ -537,7 +540,8 @@ fn sync_sizes(u: &Ui) {
             continue;
         }
         let to = target_h(u, i);
-        let shaped = u.hwnds.borrow().get(i).is_none() || u.shaped.borrow()[i] == to;
+        let w = (320.0 * u.w.window(i).scale_factor()).round() as u32;
+        let shaped = u.hwnds.borrow().get(i).is_none() || u.shaped.borrow()[i] == (w, to);
         if to > 0 && (u.w.window(i).size().height != to || !shaped) {
             apply_size(u, i, to);
         }
@@ -789,7 +793,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_h: RefCell::new([0; 5]),
         dirty: Cell::new(false),
         anims: RefCell::new((0..5).map(|_| None).collect()),
-        shaped: RefCell::new([0; 5]),
+        shaped: RefCell::new([(0, 0); 5]),
+        work_area: Cell::new((0, 0, 0, 0)),
+        last_tick: Cell::new(None),
+        day: Cell::new(0),
     });
     UI.with(|x| *x.borrow_mut() = Some(u.clone()));
     STATE.with(|s| s.borrow_mut().emp_id = settings.emp_id.clone());
@@ -926,10 +933,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, Duration::from_secs(30), || {
-        render_all();
-        if let Some(u) = ui() {
-            check_meetings(&u);
+        let Some(u) = ui() else { return };
+        let today = Local::now().date_naive().num_days_from_ce() as u32;
+        if u.day.get() != today {
+            u.day.set(today);
+            render_all();
+        } else {
+            STATE.with(|s| {
+                let s = s.borrow();
+                views::next(&u.w.next, &s.data, s.emp_id.as_deref());
+            });
         }
+        check_meetings(&u);
     });
 
     for i in 0..5 {
@@ -983,7 +998,7 @@ fn setup_window(u: &Ui, i: usize) {
     win.with_winit_window(|ww| ww.set_skip_taskbar(true));
     win::setup_widget(h);
     u.hwnds.borrow_mut()[i] = h;
-    u.shaped.borrow_mut()[i] = 0;
+    u.shaped.borrow_mut()[i] = (0, 0);
     u.last_pos.borrow_mut()[i] = win.position();
     u.last_h.borrow_mut()[i] = win.size().height;
 }
@@ -1033,6 +1048,30 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
             }
         }
 
+        let now = std::time::SystemTime::now();
+        if let Some(prev) = u.last_tick.get() {
+            if now.duration_since(prev).map(|d| d.as_secs() > 60).unwrap_or(true) {
+                log("woke up or clock jumped: refreshing");
+                let _ = u.refresh_tx.send(Cmd::Refresh);
+            }
+        }
+        u.last_tick.set(Some(now));
+        let wa = win::work_area();
+        let wa = (wa.left, wa.top, wa.right, wa.bottom);
+        if u.work_area.get() != wa {
+            let first = u.work_area.get() == (0, 0, 0, 0);
+            u.work_area.set(wa);
+            if !first {
+                let manual = u.prefs.borrow().manual;
+                let off = (0..5).any(|i| {
+                    let p = u.w.window(i).position();
+                    visible(&u, i) && (p.x < wa.0 - 20 || p.y < wa.1 - 20 || p.x + 40 > wa.2 || p.y + 40 > wa.3)
+                });
+                if !manual || off {
+                    arrange(&u, true);
+                }
+            }
+        }
         sync_sizes(&u);
         track_moves(&u);
         ticks.set(ticks.get() + 1);
