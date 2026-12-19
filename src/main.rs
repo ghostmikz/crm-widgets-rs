@@ -102,11 +102,72 @@ const KEYS: [&[&str]; 5] = [&["items"], &["goals"], &["goals", "plan"], &["plan"
 pub enum Cmd {
     Refresh,
     Key(String, PathBuf),
+    /// date, daily goal line id, status (done / partial / notdone / notstarted)
+    SetStatus(String, String, String),
 }
 
 enum Msg {
     Loading,
     Done(Result<data::Outcome, String>),
+    WriteFailed(String),
+}
+
+const STATUSES: [(&str, &str); 4] = [("done", "D"), ("partial", "P"), ("notdone", "X"), ("notstarted", "N")];
+
+fn status_name(code: &str) -> String {
+    match code {
+        "D" => tr!("Дууссан", "Done"),
+        "P" => tr!("Хагас", "Partly done"),
+        "X" => tr!("Хийгдээгүй", "Not done"),
+        _ => tr!("Эхлээгүй", "Not started"),
+    }
+}
+
+/// Today's goal line by id: (date, current status code).
+fn today_line(line: &str) -> Option<(String, String)> {
+    let iso = Local::now().format("%Y-%m-%d").to_string();
+    STATE.with(|s| {
+        let s = s.borrow();
+        let day = s.data.get("goals")?["days"].as_array()?.iter().find(|d| d["date"].as_str() == Some(&iso))?.clone();
+        let l = day["lines"].as_array()?.iter().find(|l| views::id_text(&l["id"]) == line)?.clone();
+        Some((iso, l["status"].as_str().unwrap_or("").to_string()))
+    })
+}
+
+fn status_menu(u: &Ui, i: usize, line: &str) {
+    use tray_icon::menu::{CheckMenuItem, ContextMenu, Menu, MenuItem, PredefinedMenuItem};
+    let Some((_, current)) = today_line(line) else { return };
+    let Some(h) = u.hwnds.borrow().get(i).copied() else { return };
+    let menu = Menu::new();
+    for (name, code) in STATUSES {
+        let _ = menu.append(&CheckMenuItem::with_id(format!("st:{line}:{name}"), status_name(code), true, current == code, None));
+    }
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&MenuItem::with_id("open", tr!("CRM-д нээх", "Open in CRM"), true, None));
+    unsafe {
+        menu.show_context_menu_for_hwnd(h.0 as isize, None);
+    }
+}
+
+fn set_status(u: &Ui, line: &str, name: &str) {
+    let Some(code) = STATUSES.iter().find(|(n, _)| *n == name).map(|(_, c)| *c) else { return };
+    let Some((date, current)) = today_line(line) else { return };
+    if current == code {
+        return;
+    }
+    // Show it right away; the refresh after the write brings the CRM's own numbers.
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if let Some(days) = s.data.values.get_mut("goals").and_then(|g| g["days"].as_array_mut()) {
+            for l in days.iter_mut().filter(|d| d["date"].as_str() == Some(&date)).flat_map(|d| d["lines"].as_array_mut().into_iter().flatten()) {
+                if views::id_text(&l["id"]) == line {
+                    l["status"] = serde_json::Value::String(code.to_string());
+                }
+            }
+        }
+    });
+    render_all();
+    let _ = u.refresh_tx.send(Cmd::SetStatus(date, line.to_string(), name.to_string()));
 }
 
 struct Ui {
@@ -248,6 +309,17 @@ fn on_msg(m: Msg) {
                 log(&format!("refresh: {e}"));
                 s.loading = false;
                 s.error = Some(e);
+            }
+            Msg::WriteFailed(e) => {
+                log(&format!("status change: {e}"));
+                drop(s);
+                if let Some(u) = ui() {
+                    let alerts = u.prefs.borrow().alerts;
+                    u.prefs.borrow_mut().alerts = true;
+                    toast(&u, tr!("Төлөв өөрчлөгдсөнгүй", "Status not changed"), e);
+                    u.prefs.borrow_mut().alerts = alerts;
+                }
+                return;
             }
         }
     });
@@ -698,7 +770,9 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
             let _ = slint::quit_event_loop();
         }
         _ => {
-            if let Some(i) = id.strip_prefix("w:").and_then(|s| s.parse::<usize>().ok()) {
+            if let Some((line, name)) = id.strip_prefix("st:").and_then(|s| s.split_once(':')) {
+                set_status(u, line, name);
+            } else if let Some(i) = id.strip_prefix("w:").and_then(|s| s.parse::<usize>().ok()) {
                 let on = !visible(u, i);
                 set_visible(u, i, on);
             } else if let Some(name) = id.strip_prefix("theme:") {
@@ -875,15 +949,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cmds.push(c);
             }
             for c in cmds {
-                if let Cmd::Key(k, new_ca) = c {
-                    ca = new_ca;
-                    client = match crm::Client::new(&ca, &k) {
-                        Ok(c) => Some(c),
-                        Err(e) => {
-                            send(Msg::Done(Err(error_text(&e))));
-                            None
+                match c {
+                    Cmd::Key(k, new_ca) => {
+                        ca = new_ca;
+                        client = match crm::Client::new(&ca, &k) {
+                            Ok(c) => Some(c),
+                            Err(e) => {
+                                send(Msg::Done(Err(error_text(&e))));
+                                None
+                            }
+                        };
+                    }
+                    Cmd::SetStatus(date, line, status) => {
+                        let r = match client.as_mut() {
+                            Some(c) => c.set_daily_status(&date, &line, &status).map_err(|e| error_text(&e)),
+                            None => Err(tr!("CRM түлхүүр алга. Цэс > CRM түлхүүр.", "No CRM key yet. Menu > CRM key.")),
+                        };
+                        if let Err(e) = r {
+                            send(Msg::WriteFailed(e));
                         }
-                    };
+                    }
+                    Cmd::Refresh => {}
                 }
             }
         }
@@ -908,6 +994,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         win::start_drag(*h);
                     }
                 }
+            }
+        });
+        b.on_pick(move |line| {
+            if let Some(u) = ui() {
+                status_menu(&u, i, &line);
             }
         });
         b.on_menu(move |_| {

@@ -32,6 +32,7 @@ export global Bridge {
     callback drag(int);
     callback compact(int);
     callback menu(int);
+    callback pick(string);
     in-out property <int> me;
     public function right(e: PointerEvent) {
         if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
@@ -48,6 +49,7 @@ export struct ListRow {
     name-color: color,
     tip: string,
     link: string,
+    key: string,
 }
 
 component IconButton inherits Rectangle {
@@ -241,9 +243,13 @@ component Row inherits Rectangle {
     background: ta.has-hover ? Theme.row-hover : transparent;
     animate background { duration: 120ms; }
     ta := TouchArea {
-        mouse-cursor: root.data.link != "" ? pointer : default;
+        mouse-cursor: root.data.link != "" || root.data.key != "" ? pointer : default;
         clicked => {
-            if (root.data.link != "") { Bridge.open(root.data.link); }
+            if (root.data.key != "") {
+                Bridge.pick(root.data.key);
+            } else if (root.data.link != "") {
+                Bridge.open(root.data.link);
+            }
         }
         pointer-event(e) => { Bridge.right(e); }
     }

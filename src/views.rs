@@ -49,6 +49,7 @@ fn row(dot: u32, name: &str, right: &str, right_color: u32, name_color: u32, lin
         name_color: rgb(name_color),
         tip: SharedString::new(),
         link: link.into(),
+        key: SharedString::new(),
     }
 }
 
@@ -246,7 +247,12 @@ pub fn today(ui: &TodayWidget, data: &Data) {
         .iter()
         .map(|l| {
             let st = s(&l["status"]);
-            let dot = if st == "D" { GOOD } else if st == "N" { IDLE } else { WARN };
+            let dot = match st.as_str() {
+                "D" => GOOD,
+                "X" => BAD,
+                "N" | "" => IDLE,
+                _ => WARN,
+            };
             let right = if s(&l["source"]) == "Unplanned" {
                 format!("+{}", fmt_hours(num(&l["actualHours"])))
             } else if !l["actualHours"].is_null() {
@@ -254,7 +260,9 @@ pub fn today(ui: &TodayWidget, data: &Data) {
             } else {
                 fmt_hours(num(&l["plannedHours"]))
             };
-            row(dot, &alias(&s(&l["workItemId"]), &s(&l["title"])), &right, SUB, if st == "D" { SUB } else { TEXT }, "/daily")
+            let mut r = row(dot, &alias(&s(&l["workItemId"]), &s(&l["title"])), &right, SUB, if st == "D" { SUB } else { TEXT }, "/daily");
+            r.key = s(&l["id"]).into();
+            r
         })
         .collect();
     ui.set_rows(model(rows));

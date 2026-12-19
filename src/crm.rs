@@ -126,6 +126,26 @@ impl Client {
         if !READ_ONLY_TOOLS.contains(&tool) {
             return Err(CrmError::Other(format!("Blocked: {tool} is not a read-only tool.")));
         }
+        self.call_tool(tool, args)
+    }
+
+    /// The only write: the status of one existing daily goal line. Never creates a line.
+    pub fn set_daily_status(&mut self, date: &str, line_id: &str, status: &str) -> Result<(), CrmError> {
+        if !["done", "partial", "notdone", "notstarted"].contains(&status) {
+            return Err(CrmError::Other(format!("unknown status {status}")));
+        }
+        let r = self.call_tool(
+            "record_daily_progress",
+            json!({ "rows": [{ "date": date, "lineId": line_id, "status": status }], "createIfMissing": false }),
+        )?;
+        if r["updated"].as_u64() != Some(1) || has_text(&r, "skipped") {
+            let why = r["results"][0]["message"].as_str().map(str::to_string).unwrap_or_else(|| r.to_string().chars().take(200).collect());
+            return Err(CrmError::Other(why));
+        }
+        Ok(())
+    }
+
+    fn call_tool(&mut self, tool: &str, args: Value) -> Result<Value, CrmError> {
         if !self.opened {
             self.open()?;
         }
@@ -138,6 +158,15 @@ impl Client {
             }
         };
         read_tool_result(&raw)
+    }
+}
+
+fn has_text(v: &Value, word: &str) -> bool {
+    match v {
+        Value::String(s) => s == word,
+        Value::Array(a) => a.iter().any(|x| has_text(x, word)),
+        Value::Object(o) => o.values().any(|x| has_text(x, word)),
+        _ => false,
     }
 }
 
