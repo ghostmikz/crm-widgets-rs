@@ -1,4 +1,4 @@
-import { LineEdit, Button, CheckBox, Spinner } from "std-widgets.slint";
+import { LineEdit, Button, CheckBox, Spinner, ScrollView, ComboBox } from "std-widgets.slint";
 export global Theme {
     in-out property <color> bg: #FFFFFF;
     in-out property <color> header: #1F5FD6;
@@ -320,9 +320,11 @@ component Chip inherits Rectangle {
 component Card inherits Window {
     no-frame: true;
     icon: @image-url("../assets/icon-64.png");
-    width: 320px;
-    // The app sets the height (animated). Without these, Slint makes the window's
-    // minimum the content's height and Windows jumps to it for a frame on expand.
+    // The app sets the size itself (320 logical px wide, height animated, scale per the Size
+    // setting). Fixed or content-based limits here would make Windows jump to them.
+    preferred-width: 320px;
+    min-width: 1px;
+    max-width: 4000px;
     min-height: 1px;
     max-height: 4000px;
     background: Theme.bg;
@@ -971,5 +973,300 @@ export component Toast inherits Window {
             }
         }
     }
+    }
+}
+
+export struct Swatch {
+    name: string,
+    header: color,
+    header-text: color,
+    bg: color,
+    text: color,
+    sub: color,
+    accent: color,
+    track: color,
+}
+
+export struct WidgetOn {
+    name: string,
+    on: bool,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> on;
+    in property <color> accent;
+    callback clicked();
+    height: 38px;
+    border-radius: 5px;
+    background: root.on ? #0000000E : ta.has-hover ? #00000008 : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Rectangle { x: 0px; width: 3px; height: 16px; border-radius: 1.5px; background: root.on ? root.accent : transparent; }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 14px;
+        Text { text: root.icon; font-family: "Segoe MDL2 Assets"; font-size: 16px; color: #1B1B1B; vertical-alignment: center; }
+        Text { text: root.text; font-size: 14px; color: #1B1B1B; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+}
+
+component SettingsCard inherits Rectangle {
+    background: #FFFFFF;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: #E5E5E5;
+}
+
+// One setting: optional icon, title, optional description, control on the right.
+component SettingRow inherits SettingsCard {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> desc;
+    min-height: 66px;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 16px;
+        if root.icon != "": Text { text: root.icon; font-family: "Segoe MDL2 Assets"; font-size: 18px; color: #1B1B1B; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.title; font-size: 14px; color: #1B1B1B; }
+            if root.desc != "": Text { text: root.desc; font-size: 12px; color: #5D5D5D; wrap: word-wrap; }
+        }
+        VerticalLayout { alignment: center; HorizontalLayout { alignment: end; spacing: 12px; @children } }
+    }
+}
+
+component WinToggle inherits HorizontalLayout {
+    in property <bool> on;
+    in property <color> accent;
+    callback clicked();
+    spacing: 12px;
+    alignment: end;
+    Text { text: root.on ? Lang.t("Асаалттай", "On") : Lang.t("Унтраалттай", "Off"); font-size: 14px; color: #5D5D5D; vertical-alignment: center; horizontal-alignment: right; min-width: 90px; }
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 40px;
+            height: 20px;
+            border-radius: 10px;
+            background: root.on ? root.accent : #FFFFFF;
+            border-width: root.on ? 0px : 1px;
+            border-color: #5D5D5D;
+            animate background { duration: 120ms; }
+            TouchArea { clicked => { root.clicked(); } }
+            Rectangle {
+                x: root.on ? 23px : 3px;
+                y: 4px;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: root.on ? #FFFFFF : #5D5D5D;
+                animate x { duration: 120ms; easing: ease-out; }
+            }
+        }
+    }
+}
+
+component ThemeSquare inherits Rectangle {
+    in property <Swatch> s;
+    in property <bool> selected;
+    in property <color> accent;
+    callback clicked();
+    width: 52px;
+    height: 52px;
+    border-radius: 6px;
+    border-width: 2px;
+    border-color: root.selected ? root.accent : ta.has-hover ? #C9C9C9 : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Rectangle {
+        x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px;
+        border-radius: 3px;
+        clip: true;
+        border-width: 1px;
+        border-color: #00000014;
+        Rectangle { y: 0px; height: parent.height * 0.45; background: root.s.header; }
+        Rectangle { y: parent.height * 0.45; height: parent.height * 0.55; background: root.s.bg; }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: Lang.t("CRM виджет · Тохиргоо", "CRM widgets · Settings");
+    icon: @image-url("../assets/icon-64.png");
+    width: 880px;
+    height: 640px;
+    background: #F3F3F3;
+    default-font-family: "Segoe UI";
+    in-out property <int> tab;
+    in property <color> accent: #1F5FD6;
+    in property <string> theme;
+    in property <[Swatch]> themes;
+    in-out property <int> size-index;
+    in-out property <int> opacity-index;
+    in-out property <int> layer-index;
+    in-out property <int> every-index;
+    in-out property <int> lang-index;
+    in property <[WidgetOn]> widgets;
+    in property <bool> locked;
+    in property <bool> show-done;
+    in property <bool> alerts;
+    in property <bool> startup;
+    in property <string> version;
+    in property <string> news;
+    callback act(string);
+    callback pick(string, int);
+
+    HorizontalLayout {
+        VerticalLayout {
+            width: 250px;
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 8px;
+            spacing: 3px;
+            alignment: start;
+            NavItem { text: Lang.t("Харагдах байдал", "Look"); icon: "\u{E771}"; accent: root.accent; on: root.tab == 0; clicked => { root.tab = 0; } }
+            NavItem { text: Lang.t("Виджетүүд", "Widgets"); icon: "\u{F0E2}"; accent: root.accent; on: root.tab == 1; clicked => { root.tab = 1; } }
+            NavItem { text: Lang.t("Мэдэгдэл ба шинэчлэлт", "Alerts & refresh"); icon: "\u{EA8F}"; accent: root.accent; on: root.tab == 2; clicked => { root.tab = 2; } }
+            NavItem { text: Lang.t("Систем", "System"); icon: "\u{E770}"; accent: root.accent; on: root.tab == 3; clicked => { root.tab = 3; } }
+            NavItem { text: Lang.t("Тухай", "About"); icon: "\u{E946}"; accent: root.accent; on: root.tab == 4; clicked => { root.tab = 4; } }
+        }
+        ScrollView {
+            VerticalLayout {
+                padding-left: 28px;
+                padding-right: 36px;
+                padding-top: 6px;
+                padding-bottom: 28px;
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: root.tab == 0 ? Lang.t("Харагдах байдал", "Look") : root.tab == 1 ? Lang.t("Виджетүүд", "Widgets") : root.tab == 2 ? Lang.t("Мэдэгдэл ба шинэчлэлт", "Alerts & refresh") : root.tab == 3 ? Lang.t("Систем", "System") : Lang.t("Тухай", "About");
+                    font-size: 28px; font-weight: 600; color: #1B1B1B;
+                }
+                Rectangle { height: 18px; }
+
+                if root.tab == 0: VerticalLayout {
+                    spacing: 4px;
+                    SettingsCard {
+                        VerticalLayout {
+                            padding: 16px;
+                            padding-left: 18px;
+                            spacing: 12px;
+                            HorizontalLayout {
+                                Text { text: Lang.t("Загвар", "Theme"); font-size: 14px; color: #1B1B1B; horizontal-stretch: 1; }
+                                Text { text: root.theme; font-size: 12px; color: #5D5D5D; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                for s in root.themes: ThemeSquare { s: s; selected: root.theme == s.name; accent: root.accent; clicked => { root.act("theme:" + s.name); } }
+                            }
+                        }
+                    }
+                    SettingRow {
+                        icon: "\u{E8E9}"; title: Lang.t("Хэмжээ", "Size"); desc: Lang.t("Виджет доторх бичиг ба зай", "Text and spacing inside the widgets");
+                        ComboBox { width: 190px; model: [Lang.t("Жижиг (85%)", "Small (85%)"), Lang.t("Дунд (100%)", "Medium (100%)"), Lang.t("Том (120%)", "Large (120%)")]; current-index <=> root.size-index; selected => { root.pick("size", self.current-index); } }
+                    }
+                    SettingRow {
+                        icon: "\u{E7A1}"; title: Lang.t("Тунгалаг", "Opacity"); desc: Lang.t("Ард нь юу байгаа нь хэр харагдах вэ", "How much of what's behind shows through");
+                        ComboBox { width: 190px; model: ["100%", "90%", "75%"]; current-index <=> root.opacity-index; selected => { root.pick("opacity", self.current-index); } }
+                    }
+                    SettingRow {
+                        icon: "\u{ECA5}"; title: Lang.t("Байршил", "Layer"); desc: Lang.t("Бусад цонхтой харьцах байдал", "How the widgets sit with other windows");
+                        ComboBox { width: 220px; model: [Lang.t("Ширээн дээр, цонхны ард", "On the desktop, behind windows"), Lang.t("Энгийн цонх", "Normal window"), Lang.t("Үргэлж дээр", "Always on top")]; current-index <=> root.layer-index; selected => { root.pick("layer", self.current-index); } }
+                    }
+                }
+
+                if root.tab == 1: VerticalLayout {
+                    spacing: 4px;
+                    SettingsCard {
+                        VerticalLayout {
+                            for w[i] in root.widgets: Rectangle {
+                                min-height: 52px;
+                                Rectangle { y: 0px; height: i == 0 ? 0px : 1px; background: #ECECEC; }
+                                HorizontalLayout {
+                                    padding-left: 18px;
+                                    padding-right: 18px;
+                                    Text { text: w.name; font-size: 14px; color: #1B1B1B; vertical-alignment: center; horizontal-stretch: 1; }
+                                    WinToggle { on: w.on; accent: root.accent; clicked => { root.act("w:" + i); } }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { height: 12px; }
+                    SettingRow {
+                        title: Lang.t("Байрлал түгжих", "Lock position"); desc: Lang.t("Чирэхэд виджет хөдлөхгүй", "Widgets don't move when dragged");
+                        WinToggle { on: root.locked; accent: root.accent; clicked => { root.act("lock"); } }
+                    }
+                    SettingRow {
+                        title: Lang.t("Дууссан зорилт харуулах", "Show done goals"); desc: Lang.t("«Сарын зорилт» виджет дээр", "In the Month goals widget");
+                        WinToggle { on: root.show-done; accent: root.accent; clicked => { root.act("done"); } }
+                    }
+                    SettingRow {
+                        title: Lang.t("Виджетүүдийг цэгцлэх", "Arrange widgets"); desc: Lang.t("Баруун дээд буланд эгнүүлж тавина", "Lines them up in the top right corner");
+                        Button { text: Lang.t("Цэгцлэх", "Arrange"); clicked => { root.act("arrange"); } }
+                    }
+                }
+
+                if root.tab == 2: VerticalLayout {
+                    spacing: 4px;
+                    SettingRow {
+                        icon: "\u{E72C}"; title: Lang.t("CRM-ээс шинэчлэх", "Refresh from the CRM"); desc: Lang.t("Хэр олон удаа шинэ мэдээлэл татах вэ", "How often to fetch new data");
+                        ComboBox { width: 190px; model: [Lang.t("2 минут тутам", "Every 2 minutes"), Lang.t("5 минут тутам", "Every 5 minutes"), Lang.t("10 минут тутам", "Every 10 minutes"), Lang.t("15 минут тутам", "Every 15 minutes")]; current-index <=> root.every-index; selected => { root.pick("every", self.current-index); } }
+                    }
+                    SettingRow {
+                        icon: "\u{EA8F}"; title: Lang.t("Мэдэгдэл гаргах", "Pop-up alerts"); desc: Lang.t("Шинэ мэдэгдэл ирэхэд, хурал эхлэхээс 10 минутын өмнө", "When a message arrives, and 10 minutes before a meeting");
+                        WinToggle { on: root.alerts; accent: root.accent; clicked => { root.act("alerts"); } }
+                    }
+                }
+
+                if root.tab == 3: VerticalLayout {
+                    spacing: 4px;
+                    SettingRow {
+                        icon: "\u{E774}"; title: "Хэл / Language";
+                        ComboBox { width: 190px; model: ["Монгол", "English"]; current-index <=> root.lang-index; selected => { root.pick("lang", self.current-index); } }
+                    }
+                    SettingRow {
+                        icon: "\u{E7E8}"; title: Lang.t("Windows асахад эхлэх", "Start with Windows");
+                        WinToggle { on: root.startup; accent: root.accent; clicked => { root.act("startup"); } }
+                    }
+                    SettingRow {
+                        icon: "\u{E8D7}"; title: Lang.t("CRM токен", "CRM token"); desc: Lang.t("Энэ компьютер дээр нууцлагдаж хадгалагдсан", "Saved encrypted on this computer");
+                        Button { text: Lang.t("Солих", "Change"); clicked => { root.act("key"); } }
+                    }
+                    SettingRow {
+                        icon: "\u{E8AC}"; title: Lang.t("Зорилтын нэр", "Goal names"); desc: Lang.t("Урт нэрийг богиноор харуулах", "Show long goal names shorter");
+                        Button { text: Lang.t("Засах", "Edit"); clicked => { root.act("rename"); } }
+                    }
+                }
+
+                if root.tab == 4: VerticalLayout {
+                    spacing: 4px;
+                    SettingsCard {
+                        HorizontalLayout {
+                            padding: 18px;
+                            spacing: 16px;
+                            alignment: start;
+                            Image { source: @image-url("../assets/icon-64.png"); width: 40px; height: 40px; }
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: Lang.t("CRM виджет", "CRM widgets"); font-size: 14px; font-weight: 600; color: #1B1B1B; }
+                                Text { text: Lang.t("Хувилбар ", "Version ") + root.version; font-size: 12px; color: #5D5D5D; }
+                            }
+                        }
+                    }
+                    SettingsCard {
+                        VerticalLayout {
+                            padding: 16px;
+                            padding-left: 18px;
+                            spacing: 10px;
+                            Text { text: root.version + Lang.t("-д шинээр", ": what's new"); font-size: 14px; font-weight: 600; color: #1B1B1B; }
+                            Text { text: root.news; font-size: 13px; color: #2B2B2B; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

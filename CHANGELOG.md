@@ -2,6 +2,20 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.2.0 (2026-12-19)
+
+**Хамт олонд:**
+- Шинэ «Тохиргоо» цонх: харагдах байдал, виджетүүд, мэдэгдэл, систем, тухай гэсэн хэсэгтэй.
+- Баруун товчны цэс богино болсон: Шинэчлэх, CRM нээх, Цэгцлэх, Тохиргоо, Гарах.
+- Хэмжээ солиход програм дахин ачаалахгүй, шууд өөрчлөгдөнө.
+- Програмын хувилбар болон шинэчлэлтийн жагсаалт «Тухай» хэсэгт харагдана.
+
+**Repo:**
+- Windows-style Settings window (Look, Widgets, Alerts & refresh, System, About) with dropdowns and switches in the theme's color; replaces the long tray menu.
+- Short native right-click / tray menu with Fluent menu icons (resources 2-6).
+- Size changes live: each widget window gets its own scale (ScaleFactorChanged) instead of SLINT_SCALE_FACTOR plus a restart; widget width is set by the app.
+- Version in the menu, the tooltip, the exe's file info and About.
+
 ## 0.1.0 (2026-12-19)
 
 **Хамт олонд:**

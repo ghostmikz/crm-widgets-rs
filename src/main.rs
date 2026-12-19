@@ -180,6 +180,7 @@ struct Ui {
     toast: Toast,
     dialog: KeyDialog,
     welcome: Welcome,
+    settings: SettingsWindow,
     prev: RefCell<Option<Snapshot>>,
     meeting_alerts: RefCell<HashMap<String, NaiveDateTime>>,
     toast_gen: Cell<u32>,
@@ -496,6 +497,7 @@ fn apply_look(u: &Ui) {
     apply_theme!(u.toast, p, en);
     apply_theme!(u.dialog, p, en);
     apply_theme!(u.welcome, p, en);
+    apply_theme!(u.settings, p, en);
 }
 
 fn apply_window_prefs(u: &Ui) {
@@ -717,9 +719,6 @@ fn set_visible(u: &Ui, i: usize, on: bool) {
             arrange(u, true);
         }
     }
-    if let Some(t) = u.tray.borrow().as_ref() {
-        t.widgets[i].set_checked(on);
-    }
     u.dirty.set(true);
 }
 
@@ -754,10 +753,8 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
         "startup" => {
             let on = !win::startup_enabled();
             win::set_startup(on);
-            if let Some(t) = u.tray.borrow().as_ref() {
-                t.startup.set_checked(win::startup_enabled());
-            }
         }
+        "settings" => show_settings(u),
         "open" => open_crm("/daily"),
         "key" => show_key_dialog(u),
         "rename" => open_names(u),
@@ -781,55 +778,141 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
                 u.prefs.borrow_mut().theme = name.to_string();
                 apply_look(u);
                 render(u);
-                if let Some(t) = u.tray.borrow().as_ref() {
-                    tray::check_group(&t.themes, "theme:", name);
-                }
                 u.dirty.set(true);
             } else if let Some(l) = id.strip_prefix("lang:") {
                 u.prefs.borrow_mut().lang = l.to_string();
                 apply_look(u);
                 render(u);
-                let startup = win::startup_enabled();
-                let p = u.prefs.borrow().clone();
                 *u.tray.borrow_mut() = None;
-                *u.tray.borrow_mut() = tray::build(&p, startup);
+                *u.tray.borrow_mut() = tray::build();
                 render(u);
                 u.dirty.set(true);
             } else if let Some(o) = id.strip_prefix("opacity:").and_then(|s| s.parse::<u8>().ok()) {
                 u.prefs.borrow_mut().opacity = o;
                 apply_window_prefs(u);
-                if let Some(t) = u.tray.borrow().as_ref() {
-                    tray::check_group(&t.opacity, "opacity:", &o.to_string());
-                }
                 u.dirty.set(true);
             } else if let Some(sz) = id.strip_prefix("size:").and_then(|s| s.parse::<u8>().ok()) {
                 set_size(u, sz);
             } else if let Some(l) = id.strip_prefix("layer:") {
                 u.prefs.borrow_mut().layer = l.to_string();
                 apply_window_prefs(u);
-                if let Some(t) = u.tray.borrow().as_ref() {
-                    tray::check_group(&t.layers, "layer:", l);
-                }
                 u.dirty.set(true);
             } else if let Some(m) = id.strip_prefix("every:").and_then(|s| s.parse::<u64>().ok()) {
                 u.prefs.borrow_mut().refresh_min = m;
                 u.every.store(m, Ordering::Relaxed);
-                if let Some(t) = u.tray.borrow().as_ref() {
-                    for (k, e) in t.every.iter().enumerate() {
-                        e.set_checked(tray::EVERY[k] == m);
-                    }
-                }
                 u.dirty.set(true);
             }
         }
     }
     sync_sizes(u);
-    if let Some(t) = u.tray.borrow().as_ref() {
-        let p = u.prefs.borrow();
-        t.lock.set_checked(p.locked);
-        t.done.set_checked(p.show_done);
-        t.alerts.set_checked(p.alerts);
+    sync_settings(u);
+}
+
+/// What's new in this version, from CHANGELOG.md: the coworkers' note (Mongolian) or the repo note.
+fn news() -> String {
+    let text = include_str!("../CHANGELOG.md");
+    let head = format!("## {}", env!("CARGO_PKG_VERSION"));
+    let Some(start) = text.find(&head) else { return String::new() };
+    let section = &text[start..];
+    let section = section[head.len()..].find("\n## ").map(|e| &section[..head.len() + e]).unwrap_or(section);
+    let marker = if i18n::en() { "**Repo:**" } else { "**Хамт олонд:**" };
+    let Some(m) = section.find(marker) else { return String::new() };
+    section[m + marker.len()..]
+        .lines()
+        .skip_while(|l| l.trim().is_empty())
+        .take_while(|l| l.trim_start().starts_with("- "))
+        .map(|l| format!("•  {}", l.trim_start().trim_start_matches("- ").replace('`', "")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// The settings window's dropdowns, in the order they list their choices.
+const PICK_SIZE: [&str; 3] = ["85", "100", "120"];
+const PICK_OPACITY: [&str; 3] = ["100", "90", "75"];
+const PICK_LAYER: [&str; 3] = ["desktop", "normal", "top"];
+const PICK_EVERY: [&str; 4] = ["2", "5", "10", "15"];
+const PICK_LANG: [&str; 2] = ["mn", "en"];
+
+/// A dropdown choice in the settings window, as the same action id the menus use.
+fn settings_pick(kind: &str, index: i32) -> Option<String> {
+    let list: &[&str] = match kind {
+        "size" => &PICK_SIZE,
+        "opacity" => &PICK_OPACITY,
+        "layer" => &PICK_LAYER,
+        "every" => &PICK_EVERY,
+        "lang" => &PICK_LANG,
+        _ => return None,
+    };
+    list.get(usize::try_from(index).ok()?).map(|v| format!("{kind}:{v}"))
+}
+
+fn sync_settings(u: &Ui) {
+    let s = &u.settings;
+    let p = u.prefs.borrow();
+    let swatch = |n: &&str| {
+        let t = themes::get(n);
+        Swatch {
+            name: (*n).into(),
+            header: color(t.header),
+            header_text: color(t.header_text),
+            bg: color(t.bg),
+            text: color(t.text),
+            sub: color(t.sub),
+            accent: color(t.accent),
+            track: color(t.track),
+        }
+    };
+    s.set_accent(color(readable_on_white(themes::get(&p.theme).accent)));
+    s.set_theme(p.theme.clone().into());
+    s.set_themes(slint::ModelRc::new(slint::VecModel::from(themes::NAMES.iter().map(swatch).collect::<Vec<_>>())));
+    let pos = |list: &[&str], v: &str| list.iter().position(|x| *x == v).unwrap_or(0) as i32;
+    s.set_size_index(pos(&PICK_SIZE, &p.size.to_string()));
+    s.set_opacity_index(pos(&PICK_OPACITY, &p.opacity.to_string()));
+    s.set_layer_index(pos(&PICK_LAYER, &p.layer));
+    s.set_every_index(pos(&PICK_EVERY, &p.refresh_min.to_string()));
+    s.set_lang_index(pos(&PICK_LANG, &p.lang));
+    let names = tray::names();
+    s.set_widgets(slint::ModelRc::new(slint::VecModel::from((0..5).map(|i| WidgetOn { name: names[i].clone().into(), on: !p.get(i).hidden }).collect::<Vec<_>>())));
+    s.set_locked(p.locked);
+    s.set_show_done(p.show_done);
+    s.set_alerts(p.alerts);
+    s.set_startup(win::startup_enabled());
+    s.set_version(env!("CARGO_PKG_VERSION").into());
+    s.set_news(news().into());
+}
+
+/// The theme's accent, darkened until white text on it (and it on white) reads well (4.5:1).
+fn readable_on_white(argb: u32) -> u32 {
+    let lum = |c: [f64; 3]| {
+        let f = |v: f64| { let v = v / 255.0; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+    };
+    let mut c = [((argb >> 16) & 255) as f64, ((argb >> 8) & 255) as f64, (argb & 255) as f64];
+    for _ in 0..20 {
+        if 1.05 / (lum(c) + 0.05) >= 4.5 {
+            break;
+        }
+        c = c.map(|v| v * 0.88);
     }
+    0xFF00_0000 | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32
+}
+
+fn show_settings(u: &Ui) {
+    sync_settings(u);
+    let _ = u.settings.show();
+    let weak = u.settings.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(80), move || {
+        if let Some(w) = weak.upgrade() {
+            let wa = win::work_area();
+            let size = w.window().size();
+            let x = wa.left + (wa.right - wa.left - size.width as i32) / 2;
+            let y = wa.top + ((wa.bottom - wa.top - size.height as i32) / 2).max(0);
+            w.window().set_position(PhysicalPosition::new(x, y));
+            if let Some(h) = hwnd_of(w.window()) {
+                win::to_front(h);
+            }
+        }
+    });
 }
 
 fn install_dir() -> Option<PathBuf> {
@@ -898,9 +981,6 @@ fn welcome_go() {
                     win::write_key(&u.dir.join("key.dat"), &token);
                     let _ = u.refresh_tx.send(Cmd::Key(token, ca));
                     win::set_startup(u.welcome.get_startup());
-                    if let Some(t) = u.tray.borrow().as_ref() {
-                        t.startup.set_checked(win::startup_enabled());
-                    }
                     u.welcome.set_step(2);
                 }
                 Err(e) => {
@@ -920,17 +1000,25 @@ fn scale_for(size: u8) -> f32 {
     win::system_scale() * size as f32 / 100.0
 }
 
-/// Slint keeps the scale it started with (SLINT_SCALE_FACTOR is read once), so a new size
-/// means starting again.
+/// The widgets' scale: Windows' scale times the Size setting. Set on the widget windows only
+/// (not through SLINT_SCALE_FACTOR, which Slint reads once), so a new size applies live.
+fn apply_scale(u: &Ui) {
+    use slint::platform::WindowEvent;
+    let scale_factor = scale_for(u.prefs.borrow().size);
+    for i in 0..5 {
+        let win = u.w.window(i);
+        if (win.scale_factor() - scale_factor).abs() > 0.001 {
+            win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
+        }
+    }
+}
+
 fn set_size(u: &Ui, size: u8) {
     u.prefs.borrow_mut().size = size;
     u.prefs.borrow_mut().manual = false;
-    save(u);
-    *u.tray.borrow_mut() = None;
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).arg("--restarted").env_remove("CRMW_TEST_ACTIONS").spawn();
-    }
-    let _ = slint::quit_event_loop();
+    apply_scale(u);
+    sync_sizes(u);
+    arrange(u, true);
 }
 
 fn open_crm(path: &str) {
@@ -957,12 +1045,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(p) = prefs.ca_path.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
         settings.ca_path = p;
     }
-    // Set (or cleared) here every start, so a restarted copy never keeps the old value.
-    if prefs.size != 100 {
-        unsafe { std::env::set_var("SLINT_SCALE_FACTOR", format!("{}", scale_for(prefs.size))) };
-    } else {
-        unsafe { std::env::remove_var("SLINT_SCALE_FACTOR") };
-    }
+    // The scale is set per widget window (apply_scale); an inherited value would pin it.
+    unsafe { std::env::remove_var("SLINT_SCALE_FACTOR") };
+    let _ = win::system_scale();
     let every = Arc::new(AtomicU64::new(prefs.refresh_min.max(1)));
     let (tx, rx) = std::sync::mpsc::channel::<Cmd>();
 
@@ -976,6 +1061,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         toast: Toast::new()?,
         dialog: KeyDialog::new()?,
         welcome: Welcome::new()?,
+        settings: SettingsWindow::new()?,
         prev: RefCell::new(None),
         meeting_alerts: RefCell::new(HashMap::new()),
         toast_gen: Cell::new(0),
@@ -1138,6 +1224,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         open_crm("/daily");
     });
+    u.settings.on_act(|id| {
+        if let Some(u) = ui() {
+            on_menu(&u, &id);
+        }
+    });
+    u.settings.on_pick(|kind, index| {
+        if let (Some(u), Some(id)) = (ui(), settings_pick(&kind, index)) {
+            on_menu(&u, &id);
+        }
+    });
     u.welcome.on_go(welcome_go);
     u.welcome.on_finish(|| {
         if let Some(u) = ui() {
@@ -1169,6 +1265,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.dialog.invoke_save();
                 } else if action == "toast2" {
                     toast_many(&u, vec![("A".into(), "first".into()), ("B".into(), "second".into())]);
+                } else if let Some(n) = action.strip_prefix("tab:").and_then(|n| n.parse::<i32>().ok()) {
+                    u.settings.set_tab(n);
                 } else if action == "toast" {
                     toast(&u, "CRM".into(), "test".into());
                 } else {
@@ -1260,6 +1358,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
     for i in 0..5 {
         u.w.set_shown(i, true);
     }
+    apply_scale(u);
     sync_sizes(u);
     if !u.prefs.borrow().manual {
         arrange(u, true);
@@ -1268,7 +1367,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
     if win::startup_enabled() {
         win::set_startup(true);
     }
-    *u.tray.borrow_mut() = tray::build(&u.prefs.borrow(), win::startup_enabled());
+    *u.tray.borrow_mut() = tray::build();
     apply_window_prefs(u);
     render(u);
 
@@ -1340,6 +1439,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
                 }
             }
         }
+        apply_scale(&u);
         sync_sizes(&u);
         track_moves(&u);
         ticks.set(ticks.get() + 1);

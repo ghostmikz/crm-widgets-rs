@@ -75,6 +75,11 @@ pub fn allow_any_foreground() {
     unsafe { let _ = AllowSetForegroundWindow(ASFW_ANY); }
 }
 
+/// Small icon size for menus at the current DPI (16 at 100%, 20 at 125%).
+pub fn small_icon_size() -> u32 {
+    unsafe { GetSystemMetrics(SM_CXSMICON).max(16) as u32 }
+}
+
 pub fn to_front(h: HWND) {
     unsafe { let _ = SetForegroundWindow(h); }
 }
