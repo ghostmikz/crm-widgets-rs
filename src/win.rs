@@ -1,4 +1,18 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static DESKTOP_MODE: AtomicBool = AtomicBool::new(true);
+static ALLOW_Z: AtomicBool = AtomicBool::new(false);
+
+pub fn set_desktop_mode(on: bool) {
+    DESKTOP_MODE.store(on, Ordering::Relaxed);
+}
+
+fn z_order(h: HWND, after: HWND) {
+    ALLOW_Z.store(true, Ordering::Relaxed);
+    unsafe { let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, NO_MOVE); }
+    ALLOW_Z.store(false, Ordering::Relaxed);
+}
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LocalFree, RECT, WPARAM};
@@ -63,7 +77,7 @@ pub fn foreground() -> HWND {
 const NO_MOVE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
 
 pub fn send_to_bottom(h: HWND) {
-    unsafe { let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, NO_MOVE); }
+    z_order(h, HWND_BOTTOM);
 }
 
 pub fn place_above(h: HWND, desk: HWND) {
@@ -73,7 +87,7 @@ pub fn place_above(h: HWND, desk: HWND) {
             return;
         }
         let after = if prev.0.is_null() { HWND_TOP } else { prev };
-        let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, NO_MOVE);
+        z_order(h, after);
     }
 }
 
@@ -133,7 +147,7 @@ pub fn set_startup(on: bool) {
 }
 
 pub fn bring_to_front(h: HWND) {
-    unsafe { let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, NO_MOVE); }
+    z_order(h, HWND_TOP);
 }
 
 pub fn virtual_screen() -> (i32, i32, i32, i32) {
@@ -180,7 +194,7 @@ pub fn set_opacity(h: HWND, pct: u8) {
 }
 
 pub fn set_topmost(h: HWND, on: bool) {
-    unsafe { let _ = SetWindowPos(h, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, NO_MOVE); }
+    z_order(h, if on { HWND_TOPMOST } else { HWND_NOTOPMOST });
 }
 
 pub fn add_shadow(h: HWND) {
@@ -216,9 +230,18 @@ pub fn style_info(h: HWND) -> String {
 
 unsafe extern "system" fn no_frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
+    let desktop = DESKTOP_MODE.load(Ordering::Relaxed);
     match msg {
         WM_NCACTIVATE => LRESULT(1),
         WM_NCPAINT => LRESULT(0),
+        WM_MOUSEACTIVATE if desktop => LRESULT(MA_NOACTIVATE as isize),
+        WM_WINDOWPOSCHANGING if desktop && !ALLOW_Z.load(Ordering::Relaxed) => {
+            let pos = lp.0 as *mut WINDOWPOS;
+            if !pos.is_null() {
+                unsafe { (*pos).flags |= SWP_NOZORDER };
+            }
+            unsafe { windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp) }
+        }
         _ => unsafe { windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp) },
     }
 }

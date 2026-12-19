@@ -427,6 +427,7 @@ fn apply_look(u: &Ui) {
 
 fn apply_window_prefs(u: &Ui) {
     let (opacity, layer) = { let p = u.prefs.borrow(); (p.opacity, p.layer.clone()) };
+    win::set_desktop_mode(layer == "desktop");
     u.w.set_on_top(layer == "top");
     for h in u.hwnds.borrow().iter().filter(|h| !h.0.is_null()) {
         win::set_desktop_owner(*h, layer == "desktop");
