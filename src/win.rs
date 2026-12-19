@@ -1,0 +1,104 @@
+use std::path::Path;
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LocalFree, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub fn read_key(path: &Path) -> Option<String> {
+    let hex = std::fs::read_to_string(path).ok()?;
+    let hex = hex.trim();
+    let bytes: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect();
+    let input = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptUnprotectData(&input, None, None, None, None, 0, &mut output).ok()?;
+        let wide = std::slice::from_raw_parts(output.pbData as *const u16, output.cbData as usize / 2);
+        let s = String::from_utf16_lossy(wide);
+        let _ = LocalFree(Some(HLOCAL(output.pbData as _)));
+        Some(s.trim().to_string())
+    }
+}
+
+pub fn class_of(h: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+fn progman() -> HWND {
+    unsafe { FindWindowW(w!("Progman"), PCWSTR::null()).unwrap_or_default() }
+}
+
+fn process_of(h: HWND) -> u32 {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid
+}
+
+pub fn is_desktop(h: HWND) -> bool {
+    if h.0.is_null() {
+        return false;
+    }
+    match class_of(h).as_str() {
+        "Progman" => true,
+        "WorkerW" => {
+            let p = progman();
+            !p.0.is_null() && process_of(p) == process_of(h)
+        }
+        _ => false,
+    }
+}
+
+pub fn foreground() -> HWND {
+    unsafe { GetForegroundWindow() }
+}
+
+const NO_MOVE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
+
+pub fn send_to_bottom(h: HWND) {
+    unsafe { let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, NO_MOVE); }
+}
+
+pub fn place_above(h: HWND, desk: HWND) {
+    unsafe {
+        let prev = GetWindow(desk, GW_HWNDPREV).unwrap_or_default();
+        if prev == h {
+            return;
+        }
+        let after = if prev.0.is_null() { HWND_TOP } else { prev };
+        let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, NO_MOVE);
+    }
+}
+
+pub fn setup_widget(h: HWND, width_px: i32) {
+    unsafe {
+        let pref = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as _, std::mem::size_of_val(&pref) as u32);
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW.0 as isize);
+        let p = progman();
+        if !p.0.is_null() {
+            SetWindowLongPtrW(h, GWLP_HWNDPARENT, p.0 as isize);
+        }
+        let mut wa = RECT::default();
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        let _ = ShowWindow(h, SW_HIDE);
+        let _ = SetWindowPos(h, Some(HWND_BOTTOM), wa.right - width_px - 12, wa.top + 12, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+    }
+}
+
+pub fn start_drag(h: HWND) {
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = SendMessageW(h, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+    }
+}
+
+pub fn trim_memory() {
+    unsafe { let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX); }
+}
