@@ -797,6 +797,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let every = Arc::new(AtomicU64::new(prefs.refresh_min.max(1)));
     let (tx, rx) = std::sync::mpsc::channel::<Cmd>();
 
+    if std::env::var_os("CRMW_MSGLOG").is_some() {
+        let _ = win::MSG_LOG.set(settings.data_dir.join("messages.log"));
+    }
     let u = Rc::new(Ui {
         w: Widgets { month: MonthWidget::new()?, today: TodayWidget::new()?, week: WeekWidget::new()?, next: NextWidget::new()?, pulse: PulseWidget::new()? },
         hwnds: RefCell::new(Vec::new()),
@@ -821,6 +824,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         day: Cell::new(0),
     });
     UI.with(|x| *x.borrow_mut() = Some(u.clone()));
+    win::on_drop(|h| {
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(u) = ui() {
+                let i = u.hwnds.borrow().iter().position(|x| *x == h);
+                if let Some(i) = i {
+                    snap(&u, i);
+                }
+            }
+        });
+    });
     STATE.with(|s| s.borrow_mut().emp_id = settings.emp_id.clone());
 
     let key = win::read_key(&settings.data_dir.join("key.dat"));
@@ -1168,6 +1181,47 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
         }
     });
     timer
+}
+
+fn snap(u: &Ui, i: usize) {
+    let wa = win::work_area();
+    let win = u.w.window(i);
+    let s = win.scale_factor();
+    let gap = (8.0 * s).round() as i32;
+    let t = (16.0 * s).round() as i32;
+    let (p, sz) = (win.position(), win.size());
+    let (x, y, w, h) = (p.x, p.y, sz.width as i32, sz.height as i32);
+    let (mut nx, mut ny) = (x, y);
+    let near = |a: i32, b: i32| (a - b).abs() <= t;
+    if near(x, wa.left + gap) { nx = wa.left + gap; }
+    if near(x + w, wa.right - gap) { nx = wa.right - gap - w; }
+    if near(y, wa.top + gap) { ny = wa.top + gap; }
+    if near(y + h, wa.bottom - gap) { ny = wa.bottom - gap - h; }
+    for j in 0..5 {
+        if j == i || !visible(u, j) {
+            continue;
+        }
+        let o = u.w.window(j);
+        let (q, qs) = (o.position(), o.size());
+        let (qx, qy, qw, qh) = (q.x, q.y, qs.width as i32, qs.height as i32);
+        if y < qy + qh + t && y + h > qy - t {
+            if near(x, qx + qw + gap) { nx = qx + qw + gap; }
+            if near(x + w, qx - gap) { nx = qx - gap - w; }
+        }
+        if x < qx + qw + t && x + w > qx - t {
+            if near(y, qy + qh + gap) { ny = qy + qh + gap; }
+            if near(y + h, qy - gap) { ny = qy - gap - h; }
+            if near(x, qx) { nx = qx; }
+            if near(x + w, qx + qw) { nx = qx + qw - w; }
+        }
+    }
+    if (nx, ny) != (x, y) {
+        let np = PhysicalPosition::new(nx, ny);
+        win.set_position(np);
+        win.request_redraw();
+        u.last_pos.borrow_mut()[i] = np;
+    }
+    u.dirty.set(true);
 }
 
 fn track_moves(u: &Ui) {

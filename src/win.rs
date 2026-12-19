@@ -3,6 +3,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static DESKTOP_MODE: AtomicBool = AtomicBool::new(true);
 static ALLOW_Z: AtomicBool = AtomicBool::new(false);
+pub static MSG_LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn msg_log(line: String) {
+    if let Some(p) = MSG_LOG.get() {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+            let _ = writeln!(f, "{} {}", chrono::Local::now().format("%H:%M:%S%.3f"), line);
+        }
+    }
+}
 
 pub fn set_desktop_mode(on: bool) {
     DESKTOP_MODE.store(on, Ordering::Relaxed);
@@ -19,7 +29,7 @@ use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LocalFree, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub fn read_key(path: &Path) -> Option<String> {
@@ -114,10 +124,53 @@ pub fn setup_widget(h: HWND) {
     send_to_bottom(h);
 }
 
+thread_local! {
+    static DRAG: std::cell::Cell<Option<(isize, i32, i32)>> = const { std::cell::Cell::new(None) };
+    static ON_DROP: std::cell::RefCell<Option<Box<dyn Fn(HWND)>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn on_drop(f: impl Fn(HWND) + 'static) {
+    ON_DROP.with(|d| *d.borrow_mut() = Some(Box::new(f)));
+}
+
+fn end_drag(h: HWND) {
+    DRAG.set(None);
+    unsafe { let _ = ReleaseCapture(); }
+    ON_DROP.with(|d| {
+        if let Some(f) = d.borrow().as_ref() {
+            f(h);
+        }
+    });
+}
+
 pub fn start_drag(h: HWND) {
     unsafe {
-        let _ = ReleaseCapture();
-        let _ = SendMessageW(h, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+        let mut pt = Default::default();
+        let mut r = RECT::default();
+        if GetCursorPos(&mut pt).is_err() || GetWindowRect(h, &mut r).is_err() {
+            return;
+        }
+        DRAG.set(Some((h.0 as isize, pt.x - r.left, pt.y - r.top)));
+        SetCapture(h);
+    }
+}
+
+fn drag_step(h: HWND, msg: u32, lp: LPARAM) {
+    let Some((dh, dx, dy)) = DRAG.get() else { return };
+    if dh != h.0 as isize {
+        return;
+    }
+    let held = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
+    match msg {
+        WM_MOUSEMOVE if held => unsafe {
+            let mut pt = Default::default();
+            if GetCursorPos(&mut pt).is_ok() {
+                let _ = SetWindowPos(h, None, pt.x - dx, pt.y - dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        },
+        WM_MOUSEMOVE | WM_LBUTTONUP => end_drag(h),
+        WM_CAPTURECHANGED if lp.0 != h.0 as isize => DRAG.set(None),
+        _ => {}
     }
 }
 
@@ -231,6 +284,30 @@ pub fn style_info(h: HWND) -> String {
 unsafe extern "system" fn no_frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
     let desktop = DESKTOP_MODE.load(Ordering::Relaxed);
+    if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONUP | WM_CAPTURECHANGED) {
+        drag_step(h, msg, lp);
+    }
+    if MSG_LOG.get().is_some() {
+        match msg {
+            WM_WINDOWPOSCHANGING => {
+                let pos = lp.0 as *const WINDOWPOS;
+                if !pos.is_null() {
+                    let p = unsafe { &*pos };
+                    if p.flags.0 & SWP_NOZORDER.0 == 0 {
+                        msg_log(format!("{:?} WINDOWPOSCHANGING after={:?} flags={:#x} allowed={}", h.0, p.hwndInsertAfter.0, p.flags.0, ALLOW_Z.load(Ordering::Relaxed)));
+                    }
+                }
+            }
+            WM_MOUSEACTIVATE => msg_log(format!("{:?} MOUSEACTIVATE", h.0)),
+            WM_ACTIVATE => msg_log(format!("{:?} ACTIVATE wp={}", h.0, wp.0)),
+            WM_NCACTIVATE => msg_log(format!("{:?} NCACTIVATE wp={}", h.0, wp.0)),
+            WM_SETFOCUS => msg_log(format!("{:?} SETFOCUS", h.0)),
+            WM_ACTIVATEAPP => msg_log(format!("{:?} ACTIVATEAPP wp={}", h.0, wp.0)),
+            WM_LBUTTONDOWN => msg_log(format!("{:?} LBUTTONDOWN", h.0)),
+            WM_POINTERDOWN => msg_log(format!("{:?} POINTERDOWN", h.0)),
+            _ => {}
+        }
+    }
     match msg {
         WM_NCACTIVATE => LRESULT(1),
         WM_NCPAINT => LRESULT(0),
