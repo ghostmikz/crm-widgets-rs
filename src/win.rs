@@ -3,16 +3,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static DESKTOP_MODE: AtomicBool = AtomicBool::new(true);
 static ALLOW_Z: AtomicBool = AtomicBool::new(false);
-pub static MSG_LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
-fn msg_log(line: String) {
-    if let Some(p) = MSG_LOG.get() {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-            let _ = writeln!(f, "{} {}", chrono::Local::now().format("%H:%M:%S%.3f"), line);
-        }
-    }
-}
 
 pub fn set_desktop_mode(on: bool) {
     DESKTOP_MODE.store(on, Ordering::Relaxed);
@@ -125,22 +115,27 @@ pub fn setup_widget(h: HWND) {
 }
 
 thread_local! {
-    static DRAG: std::cell::Cell<Option<(isize, i32, i32)>> = const { std::cell::Cell::new(None) };
+    static DRAG: std::cell::Cell<Option<(isize, i32, i32, i32, i32)>> = const { std::cell::Cell::new(None) };
     static ON_DROP: std::cell::RefCell<Option<Box<dyn Fn(HWND)>>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Called after a drag that actually moved the window.
 pub fn on_drop(f: impl Fn(HWND) + 'static) {
     ON_DROP.with(|d| *d.borrow_mut() = Some(Box::new(f)));
 }
 
-fn end_drag(h: HWND) {
+fn end_drag(h: HWND, sx: i32, sy: i32) {
     DRAG.set(None);
     unsafe { let _ = ReleaseCapture(); }
-    ON_DROP.with(|d| {
-        if let Some(f) = d.borrow().as_ref() {
-            f(h);
-        }
-    });
+    let mut r = RECT::default();
+    let moved = unsafe { GetWindowRect(h, &mut r).is_ok() } && (r.left, r.top) != (sx, sy);
+    if moved {
+        ON_DROP.with(|d| {
+            if let Some(f) = d.borrow().as_ref() {
+                f(h);
+            }
+        });
+    }
 }
 
 pub fn start_drag(h: HWND) {
@@ -150,13 +145,13 @@ pub fn start_drag(h: HWND) {
         if GetCursorPos(&mut pt).is_err() || GetWindowRect(h, &mut r).is_err() {
             return;
         }
-        DRAG.set(Some((h.0 as isize, pt.x - r.left, pt.y - r.top)));
+        DRAG.set(Some((h.0 as isize, pt.x - r.left, pt.y - r.top, r.left, r.top)));
         SetCapture(h);
     }
 }
 
 fn drag_step(h: HWND, msg: u32, lp: LPARAM) {
-    let Some((dh, dx, dy)) = DRAG.get() else { return };
+    let Some((dh, dx, dy, sx, sy)) = DRAG.get() else { return };
     if dh != h.0 as isize {
         return;
     }
@@ -168,7 +163,7 @@ fn drag_step(h: HWND, msg: u32, lp: LPARAM) {
                 let _ = SetWindowPos(h, None, pt.x - dx, pt.y - dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
         },
-        WM_MOUSEMOVE | WM_LBUTTONUP => end_drag(h),
+        WM_MOUSEMOVE | WM_LBUTTONUP => end_drag(h, sx, sy),
         WM_CAPTURECHANGED if lp.0 != h.0 as isize => DRAG.set(None),
         _ => {}
     }
@@ -250,17 +245,6 @@ pub fn set_topmost(h: HWND, on: bool) {
     z_order(h, if on { HWND_TOPMOST } else { HWND_NOTOPMOST });
 }
 
-pub fn add_shadow(h: HWND) {
-    use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DWMNCRP_ENABLED, DWMWA_NCRENDERING_POLICY};
-    use windows::Win32::UI::Controls::MARGINS;
-    unsafe {
-        let policy = DWMNCRP_ENABLED;
-        let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &policy as *const _ as _, std::mem::size_of_val(&policy) as u32);
-        let m = MARGINS { cxLeftWidth: 1, cxRightWidth: 1, cyTopHeight: 1, cyBottomHeight: 1 };
-        let _ = DwmExtendFrameIntoClientArea(h, &m);
-    }
-}
-
 pub fn system_scale() -> f32 {
     use windows::Win32::UI::HiDpi::{GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
     unsafe {
@@ -269,6 +253,7 @@ pub fn system_scale() -> f32 {
     }
 }
 
+/// Rounded corners as a window region: DWMWCP_ROUND alone leaves these frameless windows square.
 pub fn round_corners(h: HWND, w: i32, ht: i32, radius: i32) {
     use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
     unsafe {
@@ -277,36 +262,11 @@ pub fn round_corners(h: HWND, w: i32, ht: i32, radius: i32) {
     }
 }
 
-pub fn style_info(h: HWND) -> String {
-    unsafe { format!("style={:#x} ex={:#x}", GetWindowLongPtrW(h, GWL_STYLE), GetWindowLongPtrW(h, GWL_EXSTYLE)) }
-}
-
 unsafe extern "system" fn no_frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
     let desktop = DESKTOP_MODE.load(Ordering::Relaxed);
     if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONUP | WM_CAPTURECHANGED) {
         drag_step(h, msg, lp);
-    }
-    if MSG_LOG.get().is_some() {
-        match msg {
-            WM_WINDOWPOSCHANGING => {
-                let pos = lp.0 as *const WINDOWPOS;
-                if !pos.is_null() {
-                    let p = unsafe { &*pos };
-                    if p.flags.0 & SWP_NOZORDER.0 == 0 {
-                        msg_log(format!("{:?} WINDOWPOSCHANGING after={:?} flags={:#x} allowed={}", h.0, p.hwndInsertAfter.0, p.flags.0, ALLOW_Z.load(Ordering::Relaxed)));
-                    }
-                }
-            }
-            WM_MOUSEACTIVATE => msg_log(format!("{:?} MOUSEACTIVATE", h.0)),
-            WM_ACTIVATE => msg_log(format!("{:?} ACTIVATE wp={}", h.0, wp.0)),
-            WM_NCACTIVATE => msg_log(format!("{:?} NCACTIVATE wp={}", h.0, wp.0)),
-            WM_SETFOCUS => msg_log(format!("{:?} SETFOCUS", h.0)),
-            WM_ACTIVATEAPP => msg_log(format!("{:?} ACTIVATEAPP wp={}", h.0, wp.0)),
-            WM_LBUTTONDOWN => msg_log(format!("{:?} LBUTTONDOWN", h.0)),
-            WM_POINTERDOWN => msg_log(format!("{:?} POINTERDOWN", h.0)),
-            _ => {}
-        }
     }
     match msg {
         WM_NCACTIVATE => LRESULT(1),
@@ -323,6 +283,7 @@ unsafe extern "system" fn no_frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
     }
 }
 
+/// With `wait_ms`, waits for a closing copy (a restart for a new size) to let go.
 pub fn single_instance(dir: &Path, wait_ms: u64) -> bool {
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
@@ -333,12 +294,11 @@ pub fn single_instance(dir: &Path, wait_ms: u64) -> bool {
     let start = std::time::Instant::now();
     loop {
         unsafe {
-            if let Ok(h) = CreateMutexW(None, true, PCWSTR(name.as_ptr())) {
-                if GetLastError() != ERROR_ALREADY_EXISTS {
-                    std::mem::forget(h);
-                    return true;
-                }
-                let _ = windows::Win32::Foundation::CloseHandle(h);
+            match CreateMutexW(None, true, PCWSTR(name.as_ptr())) {
+                // The handle stays open for the life of the process.
+                Ok(_) if GetLastError() != ERROR_ALREADY_EXISTS => return true,
+                Ok(h) => { let _ = windows::Win32::Foundation::CloseHandle(h); }
+                Err(_) => return true,
             }
         }
         if start.elapsed().as_millis() as u64 >= wait_ms {

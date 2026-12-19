@@ -323,7 +323,6 @@ fn toast(u: &Ui, head: String, body: String) {
             let gap = (12.0 * t.window().scale_factor()).round() as i32;
             t.window().set_position(PhysicalPosition::new(wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap));
             t.set_shown(true);
-            log(&format!("alert at {}x{} size {}x{} visible={}", wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap, size.width, size.height, t.window().is_visible()));
         }
     });
     let generation = u.toast_gen.get().wrapping_add(1);
@@ -518,7 +517,7 @@ fn arrange(u: &Ui, all: bool) {
         u.last_pos.borrow_mut()[i] = pos;
         u.last_h.borrow_mut()[i] = size.height;
     }
-    save(u);
+    u.dirty.set(true);
 }
 
 fn on_screen(x: i32, y: i32) -> bool {
@@ -728,18 +727,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
                 }
                 u.dirty.set(true);
             } else if let Some(sz) = id.strip_prefix("size:").and_then(|s| s.parse::<u8>().ok()) {
-                u.prefs.borrow_mut().size = sz;
-                u.prefs.borrow_mut().manual = false;
-                save(u);
-                *u.tray.borrow_mut() = None;
-                if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe)
-                        .arg("--restarted")
-                        .env_remove("SLINT_SCALE_FACTOR")
-                        .env_remove("CRMW_TEST_ACTIONS")
-                        .spawn();
-                }
-                let _ = slint::quit_event_loop();
+                set_size(u, sz);
             } else if let Some(l) = id.strip_prefix("layer:") {
                 u.prefs.borrow_mut().layer = l.to_string();
                 apply_window_prefs(u);
@@ -768,6 +756,23 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
     }
 }
 
+fn scale_for(size: u8) -> f32 {
+    win::system_scale() * size as f32 / 100.0
+}
+
+/// Slint keeps the scale it started with (SLINT_SCALE_FACTOR is read once), so a new size
+/// means starting again.
+fn set_size(u: &Ui, size: u8) {
+    u.prefs.borrow_mut().size = size;
+    u.prefs.borrow_mut().manual = false;
+    save(u);
+    *u.tray.borrow_mut() = None;
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("--restarted").env_remove("CRMW_TEST_ACTIONS").spawn();
+    }
+    let _ = slint::quit_event_loop();
+}
+
 fn open_crm(path: &str) {
     if path == "toggle-done" {
         if let Some(u) = ui() {
@@ -789,17 +794,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(p) = prefs.ca_path.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
         settings.ca_path = p;
     }
+    // Set (or cleared) here every start, so a restarted copy never keeps the old value.
     if prefs.size != 100 {
-        unsafe { std::env::set_var("SLINT_SCALE_FACTOR", format!("{}", win::system_scale() * prefs.size as f32 / 100.0)) };
+        unsafe { std::env::set_var("SLINT_SCALE_FACTOR", format!("{}", scale_for(prefs.size))) };
     } else {
         unsafe { std::env::remove_var("SLINT_SCALE_FACTOR") };
     }
     let every = Arc::new(AtomicU64::new(prefs.refresh_min.max(1)));
     let (tx, rx) = std::sync::mpsc::channel::<Cmd>();
 
-    if std::env::var_os("CRMW_MSGLOG").is_some() {
-        let _ = win::MSG_LOG.set(settings.data_dir.join("messages.log"));
-    }
     let u = Rc::new(Ui {
         w: Widgets { month: MonthWidget::new()?, today: TodayWidget::new()?, week: WeekWidget::new()?, next: NextWidget::new()?, pulse: PulseWidget::new()? },
         hwnds: RefCell::new(Vec::new()),
@@ -829,6 +832,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(u) = ui() {
                 let i = u.hwnds.borrow().iter().position(|x| *x == h);
                 if let Some(i) = i {
+                    u.prefs.borrow_mut().manual = true;
                     snap(&u, i);
                 }
             }
@@ -900,7 +904,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         b.on_drag(move |_| {
             if let Some(u) = ui() {
                 if !u.prefs.borrow().locked {
-                    u.prefs.borrow_mut().manual = true;
                     if let Some(h) = u.hwnds.borrow().get(i) {
                         win::start_drag(*h);
                     }
@@ -1082,16 +1085,16 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
     apply_window_prefs(u);
     render(u);
 
-    let last = Cell::new(HWND::default());
-    let on_desk = Cell::new(false);
-    let ticks = Cell::new(0u32);
-    let timer = slint::Timer::default();
-    let u = u.clone();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
-        while let Ok(ev) = tray_icon::menu::MenuEvent::receiver().try_recv() {
-            on_menu(&u, ev.id.as_ref());
-        }
-        while let Ok(ev) = tray_icon::TrayIconEvent::receiver().try_recv() {
+    tray_icon::menu::MenuEvent::set_event_handler(Some(std::sync::Arc::new(|ev: tray_icon::menu::MenuEvent| {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(u) = ui() {
+                on_menu(&u, ev.id.as_ref());
+            }
+        });
+    })));
+    tray_icon::TrayIconEvent::set_event_handler(Some(|ev: tray_icon::TrayIconEvent| {
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(u) = ui() else { return };
             match ev {
                 tray_icon::TrayIconEvent::Click { button: tray_icon::MouseButton::Left, button_state: tray_icon::MouseButtonState::Up, .. } => {
                     for h in u.hwnds.borrow().iter() {
@@ -1103,8 +1106,15 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
                 }
                 _ => {}
             }
-        }
+        });
+    }));
 
+    let last = Cell::new(HWND::default());
+    let on_desk = Cell::new(false);
+    let ticks = Cell::new(0u32);
+    let timer = slint::Timer::default();
+    let u = u.clone();
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
         let now = std::time::SystemTime::now();
         if let Some(prev) = u.last_tick.get() {
             if now.duration_since(prev).map(|d| d.as_secs() > 60).unwrap_or(true) {
