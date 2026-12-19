@@ -74,6 +74,14 @@ impl Widgets {
         }
     }
 
+    fn set_on_top(&self, v: bool) {
+        self.month.set_on_top(v);
+        self.today.set_on_top(v);
+        self.week.set_on_top(v);
+        self.next.set_on_top(v);
+        self.pulse.set_on_top(v);
+    }
+
     fn set_compact(&self, i: usize, c: bool) {
         match i {
             0 => self.month.set_compact(c),
@@ -220,7 +228,12 @@ fn on_msg(m: Msg) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         match m {
-            Msg::Loading => s.loading = true,
+            Msg::Loading => {
+                if std::env::var_os("CRMW_DEBUG").is_some() {
+                    log("refresh start");
+                }
+                s.loading = true
+            }
             Msg::Done(Ok(o)) => {
                 s.loading = false;
                 for (k, v) in o.data {
@@ -414,7 +427,9 @@ fn apply_look(u: &Ui) {
 
 fn apply_window_prefs(u: &Ui) {
     let (opacity, layer) = { let p = u.prefs.borrow(); (p.opacity, p.layer.clone()) };
+    u.w.set_on_top(layer == "top");
     for h in u.hwnds.borrow().iter().filter(|h| !h.0.is_null()) {
+        win::set_desktop_owner(*h, layer == "desktop");
         win::set_opacity(*h, opacity);
         win::set_topmost(*h, layer == "top");
         if layer == "desktop" {
@@ -931,6 +946,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    if let Ok(spec) = std::env::var("CRMW_TEST_ACTIONS") {
+        for part in spec.split(';').filter(|s| !s.is_empty()) {
+            let Some((ms, action)) = part.split_once(':') else { continue };
+            let Ok(ms) = ms.trim().parse::<u64>() else { continue };
+            let action = action.trim().to_string();
+            slint::Timer::single_shot(Duration::from_millis(ms), move || {
+                let Some(u) = ui() else { return };
+                log(&format!("test action: {action}"));
+                if let Some(path) = action.strip_prefix("ca=") {
+                    u.dialog.set_ca_path(path.into());
+                    u.dialog.invoke_save();
+                } else if action == "toast2" {
+                    toast_many(&u, vec![("A".into(), "first".into()), ("B".into(), "second".into())]);
+                } else if action == "toast" {
+                    toast(&u, "CRM".into(), "test".into());
+                } else {
+                    on_menu(&u, &action);
+                }
+            });
+        }
+    }
+
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, Duration::from_secs(30), || {
         let Some(u) = ui() else { return };
@@ -1069,6 +1106,20 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
                 });
                 if !manual || off {
                     arrange(&u, true);
+                }
+            }
+        }
+        let missing: Vec<usize> = (0..5).filter(|&i| visible(&u, i) && u.hwnds.borrow()[i].0.is_null()).collect();
+        if !missing.is_empty() {
+            for i in missing {
+                setup_window(&u, i);
+            }
+            apply_window_prefs(&u);
+        }
+        if u.prefs.borrow().layer == "top" {
+            for (i, h) in u.hwnds.borrow().iter().enumerate() {
+                if !h.0.is_null() && visible(&u, i) && !win::is_topmost(*h) {
+                    win::set_topmost(*h, true);
                 }
             }
         }

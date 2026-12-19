@@ -247,3 +247,14 @@ pub fn single_instance(dir: &Path, wait_ms: u64) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
 }
+
+pub fn set_desktop_owner(h: HWND, on: bool) {
+    unsafe {
+        let owner = if on { progman().0 as isize } else { 0 };
+        SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner);
+    }
+}
+
+pub fn is_topmost(h: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0 }
+}

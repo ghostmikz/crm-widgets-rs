@@ -325,6 +325,8 @@ export component MonthWidget inherits Card {
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> shown;
+    in property <bool> on-top;
+    always-on-top: root.on-top;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -458,6 +460,8 @@ export component TodayWidget inherits Card {
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> shown;
+    in property <bool> on-top;
+    always-on-top: root.on-top;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -533,6 +537,8 @@ export component WeekWidget inherits Card {
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> shown;
+    in property <bool> on-top;
+    always-on-top: root.on-top;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -631,6 +637,8 @@ export component NextWidget inherits Card {
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> shown;
+    in property <bool> on-top;
+    always-on-top: root.on-top;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -722,6 +730,8 @@ export component PulseWidget inherits Card {
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> shown;
+    in property <bool> on-top;
+    always-on-top: root.on-top;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
