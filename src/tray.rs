@@ -86,8 +86,10 @@ pub fn build(p: &Prefs, startup_on: bool) -> Option<Tray> {
         &MenuItem::with_id("key", crate::tr!("CRM түлхүүр…", "CRM key…"), true, None),
         &MenuItem::with_id("rename", crate::tr!("Зорилтын нэр өөрчлөх…", "Rename goals…"), true, None),
         &MenuItem::with_id("exit", crate::tr!("Гарах", "Exit"), true, None),
+        &PredefinedMenuItem::separator(),
+        &MenuItem::new(crate::tr!("Хувилбар {}", "Version {}", env!("CARGO_PKG_VERSION")), false, None),
     ]);
-    let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_menu_on_left_click(false).with_tooltip("CRM");
+    let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_menu_on_left_click(false).with_tooltip(concat!("CRM ", env!("CARGO_PKG_VERSION")));
     if let Some(i) = app_icon() {
         builder = builder.with_icon(i);
     }
