@@ -51,6 +51,7 @@ component IconButton inherits Rectangle {
     height: 26px;
     border-radius: 6px;
     background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
     Text {
         text: root.glyph;
         font-family: "Segoe MDL2 Assets";
@@ -77,6 +78,7 @@ component Header inherits Rectangle {
     in property <string> compact-sub;
     background: Theme.header;
     height: root.compact ? 42px : 52px;
+    animate height { duration: 260ms; easing: ease-in-out; }
 
     drag := TouchArea {
         pointer-event(e) => {
@@ -150,17 +152,20 @@ component Header inherits Rectangle {
             HorizontalLayout {
                 IconButton {
                     glyph: "\u{E72C}";
-                    opacity: drag.has-hover ? 1.0 : 0.6;
+                    opacity: drag.has-hover ? 1.0 : 0.55;
+                    animate opacity { duration: 180ms; }
                     clicked => { Bridge.refresh(); }
                 }
                 IconButton {
                     glyph: root.compact ? "\u{E70D}" : "\u{E70E}";
-                    opacity: drag.has-hover ? 1.0 : 0.6;
+                    opacity: drag.has-hover ? 1.0 : 0.55;
+                    animate opacity { duration: 180ms; }
                     clicked => { Bridge.compact(root.index); }
                 }
                 IconButton {
                     glyph: "\u{E712}";
-                    opacity: drag.has-hover ? 1.0 : 0.6;
+                    opacity: drag.has-hover ? 1.0 : 0.55;
+                    animate opacity { duration: 180ms; }
                     clicked => { Bridge.menu(root.index); }
                 }
             }
@@ -226,6 +231,7 @@ component Row inherits Rectangle {
     height: 26px;
     border-radius: 6px;
     background: ta.has-hover ? Theme.row-hover : transparent;
+    animate background { duration: 120ms; }
     ta := TouchArea {
         mouse-cursor: root.data.link != "" ? pointer : default;
         clicked => {
@@ -264,6 +270,7 @@ component Bar inherits Rectangle {
     Rectangle {
         x: 0;
         width: parent.width * clamp(root.frac, 0, 1);
+        animate width { duration: 400ms; easing: ease-out; }
         height: parent.height;
         border-radius: parent.height / 2;
         background: root.fill;
@@ -308,6 +315,7 @@ export component MonthWidget inherits Card {
     in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> shown;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -332,10 +340,21 @@ export component MonthWidget inherits Card {
     in property <bool> show-done;
     in property <string> done-link;
 
+    Rectangle {
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 320ms; easing: ease-out; }
     lay := VerticalLayout {
         Header { index: 0; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        if !root.compact: VerticalLayout {
+        Rectangle {
+            clip: true;
+            height: root.compact ? 0px : body1.preferred-height;
+            opacity: root.compact ? 0 : 1;
+            animate height { duration: 260ms; easing: ease-in-out; }
+            animate opacity { duration: 200ms; }
+            body1 := VerticalLayout {
+                y: 0;
+                height: self.preferred-height;
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -420,6 +439,8 @@ export component MonthWidget inherits Card {
                 if root.done-link != "": Link { text: root.done-link; target: "toggle-done"; }
             }
         }
+        }
+    }
     }
 }
 
@@ -428,6 +449,7 @@ export component TodayWidget inherits Card {
     in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> shown;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -443,10 +465,21 @@ export component TodayWidget inherits Card {
     in property <color> bar-color;
     in property <[ListRow]> rows;
 
+    Rectangle {
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 320ms; easing: ease-out; }
     lay := VerticalLayout {
         Header { index: 1; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E706}"; title: Lang.t("Өнөөдөр", "Today"); sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        if !root.compact: VerticalLayout {
+        Rectangle {
+            clip: true;
+            height: root.compact ? 0px : body2.preferred-height;
+            opacity: root.compact ? 0 : 1;
+            animate height { duration: 260ms; easing: ease-in-out; }
+            animate opacity { duration: 200ms; }
+            body2 := VerticalLayout {
+                y: 0;
+                height: self.preferred-height;
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -474,6 +507,8 @@ export component TodayWidget inherits Card {
             }
             Link { text: Lang.t("Өдрийн хуудсыг нээх", "Open the daily page"); target: "/daily"; }
         }
+        }
+    }
     }
 }
 
@@ -490,6 +525,7 @@ export component WeekWidget inherits Card {
     in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> shown;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -504,10 +540,21 @@ export component WeekWidget inherits Card {
     in property <string> planned-text;
     in property <string> logged-text;
 
+    Rectangle {
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 320ms; easing: ease-out; }
     lay := VerticalLayout {
         Header { index: 2; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E787}"; title: Lang.t("Энэ долоо хоног", "This week"); sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        if !root.compact: VerticalLayout {
+        Rectangle {
+            clip: true;
+            height: root.compact ? 0px : body3.preferred-height;
+            opacity: root.compact ? 0 : 1;
+            animate height { duration: 260ms; easing: ease-in-out; }
+            animate opacity { duration: 200ms; }
+            body3 := VerticalLayout {
+                y: 0;
+                height: self.preferred-height;
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -567,6 +614,8 @@ export component WeekWidget inherits Card {
             }
             Link { text: Lang.t("Төлөвлөгөөний хуудсыг нээх", "Open the plan page"); target: "/plan"; }
         }
+        }
+    }
     }
 }
 
@@ -574,6 +623,7 @@ export component NextWidget inherits Card {
     title: "CRM: Удахгүй";
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> shown;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -588,10 +638,21 @@ export component NextWidget inherits Card {
     in property <color> countdown-color: Theme.accent;
     in property <[ListRow]> later;
 
+    Rectangle {
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 320ms; easing: ease-out; }
     lay := VerticalLayout {
         Header { index: 3; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E823}"; title: Lang.t("Удахгүй", "Up next"); sub: Lang.t("Хурал", "Meetings"); live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        if !root.compact: VerticalLayout {
+        Rectangle {
+            clip: true;
+            height: root.compact ? 0px : body4.preferred-height;
+            opacity: root.compact ? 0 : 1;
+            animate height { duration: 260ms; easing: ease-in-out; }
+            animate opacity { duration: 200ms; }
+            body4 := VerticalLayout {
+                y: 0;
+                height: self.preferred-height;
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -620,6 +681,8 @@ export component NextWidget inherits Card {
                 }
             }
         }
+        }
+    }
     }
 }
 
@@ -651,6 +714,7 @@ export component PulseWidget inherits Card {
     title: "CRM: Мэдэгдэл ба лог";
     in property <bool> live-ok: true;
     in property <bool> loading;
+    in property <bool> shown;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
@@ -669,10 +733,21 @@ export component PulseWidget inherits Card {
     in property <string> warning;
     in property <[ListRow]> notes;
 
+    Rectangle {
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 320ms; easing: ease-out; }
     lay := VerticalLayout {
         Header { index: 4; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E715}"; title: Lang.t("Мэдэгдэл ба лог", "Inbox & log"); sub: Lang.t("Таныг хүлээж буй", "Waiting on you"); live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
-        if !root.compact: VerticalLayout {
+        Rectangle {
+            clip: true;
+            height: root.compact ? 0px : body5.preferred-height;
+            opacity: root.compact ? 0 : 1;
+            animate height { duration: 260ms; easing: ease-in-out; }
+            animate opacity { duration: 200ms; }
+            body5 := VerticalLayout {
+                y: 0;
+                height: self.preferred-height;
             padding-left: 14px;
             padding-right: 14px;
             padding-top: 12px;
@@ -698,6 +773,8 @@ export component PulseWidget inherits Card {
                 for r in root.notes: Row { data: r; }
             }
         }
+        }
+    }
     }
 }
 
@@ -739,12 +816,16 @@ export component Toast inherits Window {
     background: Theme.bg;
     default-font-family: "Segoe UI";
     in property <string> head;
+    in property <bool> shown;
     in property <string> body;
     callback clicked();
     callback dismiss();
     min-height: lay.preferred-height;
     max-height: lay.preferred-height;
     TouchArea { clicked => { root.clicked(); } }
+    Rectangle {
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 320ms; easing: ease-out; }
     lay := VerticalLayout {
         Rectangle { height: 4px; background: Theme.header; }
         HorizontalLayout {
@@ -763,5 +844,6 @@ export component Toast inherits Window {
                 }
             }
         }
+    }
     }
 }

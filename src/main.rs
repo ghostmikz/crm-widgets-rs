@@ -54,6 +54,16 @@ impl Widgets {
         }
     }
 
+    fn set_shown(&self, i: usize, v: bool) {
+        match i {
+            0 => self.month.set_shown(v),
+            1 => self.today.set_shown(v),
+            2 => self.week.set_shown(v),
+            3 => self.next.set_shown(v),
+            _ => self.pulse.set_shown(v),
+        }
+    }
+
     fn set_compact(&self, i: usize, c: bool) {
         match i {
             0 => self.month.set_compact(c),
@@ -267,6 +277,7 @@ fn toast(u: &Ui, head: String, body: String) {
     }
     u.toast.set_head(head.into());
     u.toast.set_body(body.into());
+    u.toast.set_shown(false);
     if let Err(e) = u.toast.show() {
         log(&format!("alert show failed: {e}"));
     }
@@ -280,6 +291,7 @@ fn toast(u: &Ui, head: String, body: String) {
             let size = t.window().size();
             let gap = (12.0 * t.window().scale_factor()).round() as i32;
             t.window().set_position(PhysicalPosition::new(wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap));
+            t.set_shown(true);
             log(&format!("alert at {}x{} size {}x{} visible={}", wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap, size.width, size.height, t.window().is_visible()));
         }
     });
@@ -468,7 +480,14 @@ fn set_visible(u: &Ui, i: usize, on: bool) {
     u.prefs.borrow_mut().widget(i).hidden = !on;
     let win = u.w.window(i);
     if on {
+        u.w.set_shown(i, false);
         let _ = win.show();
+        let weak = Rc::downgrade(&ui().unwrap());
+        slint::Timer::single_shot(Duration::from_millis(60), move || {
+            if let Some(u) = weak.upgrade() {
+                u.w.set_shown(i, true);
+            }
+        });
         let p = u.prefs.borrow().get(i);
         let manual = u.prefs.borrow().manual;
         match (p.x, p.y) {
@@ -479,7 +498,15 @@ fn set_visible(u: &Ui, i: usize, on: bool) {
             win::send_to_bottom(*h);
         }
     } else {
-        let _ = win.hide();
+        u.w.set_shown(i, false);
+        let weak = Rc::downgrade(&ui().unwrap());
+        slint::Timer::single_shot(Duration::from_millis(330), move || {
+            if let Some(u) = weak.upgrade() {
+                if !visible(&u, i) {
+                    let _ = u.w.window(i).hide();
+                }
+            }
+        });
         if !u.prefs.borrow().manual {
             arrange(u, true);
         }
@@ -835,6 +862,9 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
         u.last_h.borrow_mut()[i] = win.size().height;
     }
     *u.hwnds.borrow_mut() = hwnds;
+    for i in 0..5 {
+        u.w.set_shown(i, true);
+    }
     if !u.prefs.borrow().manual {
         arrange(u, true);
     }
