@@ -732,7 +732,11 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
                 save(u);
                 *u.tray.borrow_mut() = None;
                 if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).arg("--restarted").spawn();
+                    let _ = std::process::Command::new(exe)
+                        .arg("--restarted")
+                        .env_remove("SLINT_SCALE_FACTOR")
+                        .env_remove("CRMW_TEST_ACTIONS")
+                        .spawn();
                 }
                 let _ = slint::quit_event_loop();
             } else if let Some(l) = id.strip_prefix("layer:") {
@@ -784,8 +788,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(p) = prefs.ca_path.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
         settings.ca_path = p;
     }
-    if prefs.size != 100 && std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
+    if prefs.size != 100 {
         unsafe { std::env::set_var("SLINT_SCALE_FACTOR", format!("{}", win::system_scale() * prefs.size as f32 / 100.0)) };
+    } else {
+        unsafe { std::env::remove_var("SLINT_SCALE_FACTOR") };
     }
     let every = Arc::new(AtomicU64::new(prefs.refresh_min.max(1)));
     let (tx, rx) = std::sync::mpsc::channel::<Cmd>();
