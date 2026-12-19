@@ -155,6 +155,9 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
     ui.set_compact_sub(crate::tr!("· {} өдөр", "· {}d left", left).into());
     let items: Vec<&Value> = data.get("items").and_then(|v| v["items"].as_array()).map(|a| a.iter().collect()).unwrap_or_default();
     if items.is_empty() {
+        if data.get("items").is_some() {
+            ui.set_message(crate::tr!("Энэ сард зорилт алга.", "No goals this month.").into());
+        }
         return;
     }
     ui.set_message(SharedString::new());

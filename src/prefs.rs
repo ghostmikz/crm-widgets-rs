@@ -27,12 +27,13 @@ pub struct Prefs {
     pub layer: String,
     pub alerts: bool,
     pub size: u8,
+    pub ca_path: Option<String>,
     pub widgets: BTreeMap<String, WidgetPrefs>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { show_done: false, refresh_min: 5, locked: false, manual: false, lang: "mn".into(), theme: "Ocean".into(), opacity: 100, layer: "desktop".into(), alerts: true, size: 100, widgets: BTreeMap::new() }
+        Prefs { show_done: false, refresh_min: 5, locked: false, manual: false, lang: "mn".into(), theme: "Ocean".into(), opacity: 100, layer: "desktop".into(), alerts: true, size: 100, ca_path: None, widgets: BTreeMap::new() }
     }
 }
 

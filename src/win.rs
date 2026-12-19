@@ -219,3 +219,28 @@ unsafe extern "system" fn no_frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         _ => unsafe { windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp) },
     }
 }
+
+pub fn single_instance(dir: &Path, wait_ms: u64) -> bool {
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = format!("Local\\CrmWidgetsRs-{:x}", dir.display().to_string().bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ b as u64))
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let start = std::time::Instant::now();
+    loop {
+        unsafe {
+            if let Ok(h) = CreateMutexW(None, true, PCWSTR(name.as_ptr())) {
+                if GetLastError() != ERROR_ALREADY_EXISTS {
+                    std::mem::forget(h);
+                    return true;
+                }
+                let _ = windows::Win32::Foundation::CloseHandle(h);
+            }
+        }
+        if start.elapsed().as_millis() as u64 >= wait_ms {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}

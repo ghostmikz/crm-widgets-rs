@@ -111,7 +111,8 @@ struct Ui {
     toast: Toast,
     dialog: KeyDialog,
     prev: RefCell<Option<Snapshot>>,
-    meeting_alerts: RefCell<std::collections::HashSet<String>>,
+    meeting_alerts: RefCell<HashMap<String, NaiveDateTime>>,
+    toast_gen: Cell<u32>,
     every: Arc<AtomicU64>,
     placed: Cell<bool>,
     last_pos: RefCell<[PhysicalPosition; 5]>,
@@ -308,35 +309,54 @@ fn toast(u: &Ui, head: String, body: String) {
             log(&format!("alert at {}x{} size {}x{} visible={}", wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap, size.width, size.height, t.window().is_visible()));
         }
     });
-    let weak = u.toast.as_weak();
+    let generation = u.toast_gen.get().wrapping_add(1);
+    u.toast_gen.set(generation);
     slint::Timer::single_shot(Duration::from_secs(8), move || {
-        if let Some(t) = weak.upgrade() {
-            let _ = t.hide();
+        if let Some(u) = ui() {
+            if u.toast_gen.get() == generation {
+                let _ = u.toast.hide();
+            }
         }
     });
+}
+
+fn toast_many(u: &Ui, list: Vec<(String, String)>) {
+    match list.len() {
+        0 => {}
+        1 => {
+            let (h, b) = list.into_iter().next().unwrap();
+            toast(u, h, b);
+        }
+        _ => {
+            let body = list.iter().map(|(h, b)| format!("{h}: {b}")).collect::<Vec<_>>().join("\n");
+            toast(u, tr!("CRM-д {} шинэ зүйл", "{} CRM updates", list.len()), body);
+        }
+    }
 }
 
 fn check_alerts(u: &Ui) {
     let now = STATE.with(|s| snapshot(&s.borrow()));
     let prev = u.prev.borrow().clone();
     if let Some(p) = prev {
+        let mut list = Vec::new();
         if !now.plan.is_empty() && now.plan != p.plan && !p.plan.is_empty() {
             let (label, hint, _) = views::plan_status(&now.plan);
-            toast(u, tr!("7 хоногийн төлөвлөгөө: {}", "Week plan: {}", label), hint);
+            list.push((tr!("7 хоногийн төлөвлөгөө: {}", "Week plan: {}", label), hint));
         }
         if now.unread > p.unread {
-            toast(u, tr!("CRM-д шинэ мэдэгдэл", "New CRM message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", now.unread));
+            list.push((tr!("CRM-д шинэ мэдэгдэл", "New CRM message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", now.unread)));
         }
         if now.inbox > p.inbox {
-            toast(u, tr!("CRM", "CRM inbox"), tr!("{} зүйл таны шийдвэр хүлээж байна.", "{} item(s) need your decision.", now.inbox));
+            list.push((tr!("CRM", "CRM inbox"), tr!("{} зүйл таны шийдвэр хүлээж байна.", "{} item(s) need your decision.", now.inbox)));
         }
         for (id, st) in &now.items {
             if let Some(old) = p.items.get(id) {
                 if old != st {
-                    toast(u, tr!("Зорилтын төлөв", "Goal status"), tr!("Төлөв: {}", "Status is now: {}", st));
+                    list.push((tr!("Зорилтын төлөв", "Goal status"), tr!("Төлөв: {}", "Status is now: {}", st)));
                 }
             }
         }
+        toast_many(u, list);
     }
     *u.prev.borrow_mut() = Some(now);
 }
@@ -348,10 +368,11 @@ fn check_meetings(u: &Ui) {
         meetings::from_plans(&plans, s.emp_id.as_deref())
     });
     let now = Local::now().naive_local();
+    u.meeting_alerts.borrow_mut().retain(|_, start| *start > now - chrono::Duration::hours(12));
     for m in ms {
         let mins = (m.start - now).num_minutes();
         let key = format!("{}{}", m.title, m.start);
-        if mins >= 0 && mins <= 10 && u.meeting_alerts.borrow_mut().insert(key) {
+        if mins >= 0 && mins <= 10 && u.meeting_alerts.borrow_mut().insert(key, m.start).is_none() {
             toast(u, m.title.clone(), tr!("{}-д эхэлнэ ({}-н дараа).", "Starts at {} (in {}).", m.start.format("%H:%M"), meetings::format_span(m.start - now)));
         }
     }
@@ -389,7 +410,7 @@ fn apply_look(u: &Ui) {
 
 fn apply_window_prefs(u: &Ui) {
     let (opacity, layer) = { let p = u.prefs.borrow(); (p.opacity, p.layer.clone()) };
-    for h in u.hwnds.borrow().iter() {
+    for h in u.hwnds.borrow().iter().filter(|h| !h.0.is_null()) {
         win::set_opacity(*h, opacity);
         win::set_topmost(*h, layer == "top");
         if layer == "desktop" {
@@ -574,6 +595,11 @@ fn set_visible(u: &Ui, i: usize, on: bool) {
         let weak = Rc::downgrade(&ui().unwrap());
         slint::Timer::single_shot(Duration::from_millis(60), move || {
             if let Some(u) = weak.upgrade() {
+                if u.hwnds.borrow().get(i).map(|h| h.0.is_null()).unwrap_or(true) {
+                    setup_window(&u, i);
+                }
+                apply_window_prefs(&u);
+                sync_sizes(&u);
                 u.w.set_shown(i, true);
             }
         });
@@ -582,9 +608,6 @@ fn set_visible(u: &Ui, i: usize, on: bool) {
         match (p.x, p.y) {
             (Some(x), Some(y)) if manual && on_screen(x, y) => win.set_position(PhysicalPosition::new(x, y)),
             _ => arrange(u, !manual),
-        }
-        if let Some(h) = u.hwnds.borrow().get(i) {
-            win::send_to_bottom(*h);
         }
     } else {
         u.w.set_shown(i, false);
@@ -651,6 +674,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
         }
         "exit" => {
             save(u);
+            *u.tray.borrow_mut() = None;
             let _ = slint::quit_event_loop();
         }
         _ => {
@@ -686,6 +710,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
                 u.prefs.borrow_mut().size = sz;
                 u.prefs.borrow_mut().manual = false;
                 save(u);
+                *u.tray.borrow_mut() = None;
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe).arg("--restarted").spawn();
                 }
@@ -730,10 +755,14 @@ fn open_crm(path: &str) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let settings = crm::Settings::load();
+    let mut settings = crm::Settings::load();
     let prefs = Prefs::load(&settings.data_dir);
-    if std::env::args().any(|a| a == "--restarted") {
-        std::thread::sleep(Duration::from_millis(800));
+    let restarted = std::env::args().any(|a| a == "--restarted");
+    if !win::single_instance(&settings.data_dir, if restarted { 8000 } else { 0 }) {
+        return Ok(());
+    }
+    if let Some(p) = prefs.ca_path.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
+        settings.ca_path = p;
     }
     if prefs.size != 100 && std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
         unsafe { std::env::set_var("SLINT_SCALE_FACTOR", format!("{}", win::system_scale() * prefs.size as f32 / 100.0)) };
@@ -751,7 +780,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         toast: Toast::new()?,
         dialog: KeyDialog::new()?,
         prev: RefCell::new(None),
-        meeting_alerts: RefCell::new(std::collections::HashSet::new()),
+        meeting_alerts: RefCell::new(HashMap::new()),
+        toast_gen: Cell::new(0),
         every: every.clone(),
         placed: Cell::new(false),
         last_pos: RefCell::new([PhysicalPosition::default(); 5]),
@@ -858,7 +888,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     u.dialog.on_save(|| {
         if let Some(u) = ui() {
             let key = u.dialog.get_key().to_string();
-            let ca = PathBuf::from(u.dialog.get_ca_path().to_string());
+            let ca = PathBuf::from(u.dialog.get_ca_path().to_string().trim());
+            u.prefs.borrow_mut().ca_path = Some(ca.display().to_string());
+            u.dirty.set(true);
             if !key.trim().is_empty() {
                 win::write_key(&u.dir.join("key.dat"), &key);
             }
@@ -942,22 +974,26 @@ fn hwnd_of(window: &slint::Window) -> Option<HWND> {
     }
 }
 
-fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
+fn setup_window(u: &Ui, i: usize) {
     use slint::winit_030::winit::platform::windows::WindowExtWindows;
     use slint::winit_030::WinitWindowAccessor;
+    let win = u.w.window(i);
+    let Some(h) = hwnd_of(win) else { return };
+    win.with_winit_window(|ww| ww.set_skip_taskbar(true));
+    win::setup_widget(h);
+    u.hwnds.borrow_mut()[i] = h;
+    u.shaped.borrow_mut()[i] = 0;
+    u.last_pos.borrow_mut()[i] = win.position();
+    u.last_h.borrow_mut()[i] = win.size().height;
+}
 
-    let mut hwnds = Vec::new();
+fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
+    *u.hwnds.borrow_mut() = vec![HWND::default(); 5];
     for i in 0..5 {
-        let win = u.w.window(i);
-        win.with_winit_window(|ww| ww.set_skip_taskbar(true));
-        let h = hwnd_of(win).unwrap_or_default();
-        win::setup_widget(h);
-        log(&format!("widget {i} {}", win::style_info(h)));
-        hwnds.push(h);
-        u.last_pos.borrow_mut()[i] = win.position();
-        u.last_h.borrow_mut()[i] = win.size().height;
+        if visible(u, i) {
+            setup_window(u, i);
+        }
     }
-    *u.hwnds.borrow_mut() = hwnds;
     for i in 0..5 {
         u.w.set_shown(i, true);
     }

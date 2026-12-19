@@ -46,14 +46,22 @@ pub fn fetch_all(client: &mut Client, emp_id: Option<String>) -> Result<Outcome,
     ];
     let mut out = Outcome { data: HashMap::new(), failed: HashMap::new(), emp_id };
     let mut first_err = None;
+    let mut fatal = false;
     let mut run = |calls: Vec<(&'static str, &'static str, Value)>, out: &mut Outcome| {
         for (key, tool, args) in calls {
+            if fatal {
+                out.failed.insert(key, "skipped".into());
+                continue;
+            }
             match client.call(tool, args) {
                 Ok(v) => {
                     out.data.insert(key, v);
                 }
                 Err(e) => {
                     out.failed.insert(key, format!("{e:?}"));
+                    if matches!(e, CrmError::Net(_) | CrmError::Key) {
+                        fatal = true;
+                    }
                     if first_err.is_none() {
                         first_err = Some(e);
                     }
