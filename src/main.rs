@@ -684,6 +684,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
                 u.dirty.set(true);
             } else if let Some(sz) = id.strip_prefix("size:").and_then(|s| s.parse::<u8>().ok()) {
                 u.prefs.borrow_mut().size = sz;
+                u.prefs.borrow_mut().manual = false;
                 save(u);
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe).arg("--restarted").spawn();
@@ -812,6 +813,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     for (i, b) in u.w.bridges().iter().enumerate() {
+        b.set_me(i as i32);
         b.on_open(|p| open_crm(&p));
         let t = u.refresh_tx.clone();
         b.on_refresh(move || {
@@ -1076,7 +1078,7 @@ fn track_moves(u: &Ui) {
                     }
                     let q = u.w.window(j).position();
                     let qw = u.w.window(j).size().width as i32;
-                    if q.x < right && q.x + qw > left && (q.y - (edge + gap)).abs() <= tol {
+                    if q.x < right && q.x + qw > left && q.y >= edge - tol && q.y <= edge + gap * 3 + tol {
                         next = Some(j);
                         break;
                     }

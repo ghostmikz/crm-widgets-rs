@@ -32,6 +32,12 @@ export global Bridge {
     callback drag(int);
     callback compact(int);
     callback menu(int);
+    in-out property <int> me;
+    public function right(e: PointerEvent) {
+        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+            self.menu(self.me);
+        }
+    }
 }
 
 export struct ListRow {
@@ -63,6 +69,7 @@ component IconButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => { Bridge.right(e); }
     }
 }
 
@@ -84,6 +91,7 @@ component Header inherits Rectangle {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 Bridge.drag(root.index);
             }
+            Bridge.right(e);
         }
         double-clicked => { Bridge.compact(root.index); }
     }
@@ -204,6 +212,7 @@ component Link inherits Text {
     TouchArea {
         mouse-cursor: pointer;
         clicked => { Bridge.open(root.target); }
+        pointer-event(e) => { Bridge.right(e); }
     }
 }
 
@@ -236,6 +245,7 @@ component Row inherits Rectangle {
         clicked => {
             if (root.data.link != "") { Bridge.open(root.data.link); }
         }
+        pointer-event(e) => { Bridge.right(e); }
     }
     HorizontalLayout {
         spacing: 10px;
@@ -341,6 +351,7 @@ export component MonthWidget inherits Card {
     Rectangle {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
+        TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 0; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
@@ -464,6 +475,7 @@ export component TodayWidget inherits Card {
     Rectangle {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
+        TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 1; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E706}"; title: Lang.t("Өнөөдөр", "Today"); sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
@@ -537,6 +549,7 @@ export component WeekWidget inherits Card {
     Rectangle {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
+        TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 2; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E787}"; title: Lang.t("Энэ долоо хоног", "This week"); sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
@@ -568,6 +581,7 @@ export component WeekWidget inherits Card {
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => { Bridge.open("/plan"); }
+                            pointer-event(e) => { Bridge.right(e); }
                         }
                         HorizontalLayout {
                             alignment: center;
@@ -633,6 +647,7 @@ export component NextWidget inherits Card {
     Rectangle {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
+        TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 3; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E823}"; title: Lang.t("Удахгүй", "Up next"); sub: Lang.t("Хурал", "Meetings"); live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
@@ -690,6 +705,7 @@ component Tile inherits Rectangle {
         clicked => {
             if (root.link != "") { Bridge.open(root.link); }
         }
+        pointer-event(e) => { Bridge.right(e); }
     }
     VerticalLayout {
         padding-left: 12px;
@@ -726,6 +742,7 @@ export component PulseWidget inherits Card {
     Rectangle {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
+        TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 4; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E715}"; title: Lang.t("Мэдэгдэл ба лог", "Inbox & log"); sub: Lang.t("Таныг хүлээж буй", "Waiting on you"); live-ok: root.live-ok; loading: root.loading; }
         if root.stale != "": StaleBar { text: root.stale; }
