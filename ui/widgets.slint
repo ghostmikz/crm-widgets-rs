@@ -78,7 +78,6 @@ component Header inherits Rectangle {
     in property <string> compact-sub;
     background: Theme.header;
     height: root.compact ? 42px : 52px;
-    animate height { duration: 260ms; easing: ease-in-out; }
 
     drag := TouchArea {
         pointer-event(e) => {
@@ -319,8 +318,7 @@ export component MonthWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
-    min-height: lay.preferred-height;
-    max-height: lay.preferred-height;
+    out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> ring-text;
@@ -350,7 +348,6 @@ export component MonthWidget inherits Card {
             clip: true;
             height: root.compact ? 0px : body1.preferred-height;
             opacity: root.compact ? 0 : 1;
-            animate height { duration: 260ms; easing: ease-in-out; }
             animate opacity { duration: 200ms; }
             body1 := VerticalLayout {
                 y: 0;
@@ -453,8 +450,7 @@ export component TodayWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
-    min-height: lay.preferred-height;
-    max-height: lay.preferred-height;
+    out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> actual;
@@ -475,7 +471,6 @@ export component TodayWidget inherits Card {
             clip: true;
             height: root.compact ? 0px : body2.preferred-height;
             opacity: root.compact ? 0 : 1;
-            animate height { duration: 260ms; easing: ease-in-out; }
             animate opacity { duration: 200ms; }
             body2 := VerticalLayout {
                 y: 0;
@@ -529,8 +524,7 @@ export component WeekWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
-    min-height: lay.preferred-height;
-    max-height: lay.preferred-height;
+    out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> chip-text;
@@ -550,7 +544,6 @@ export component WeekWidget inherits Card {
             clip: true;
             height: root.compact ? 0px : body3.preferred-height;
             opacity: root.compact ? 0 : 1;
-            animate height { duration: 260ms; easing: ease-in-out; }
             animate opacity { duration: 200ms; }
             body3 := VerticalLayout {
                 y: 0;
@@ -627,8 +620,7 @@ export component NextWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
-    min-height: lay.preferred-height;
-    max-height: lay.preferred-height;
+    out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> meeting-title;
@@ -648,7 +640,6 @@ export component NextWidget inherits Card {
             clip: true;
             height: root.compact ? 0px : body4.preferred-height;
             opacity: root.compact ? 0 : 1;
-            animate height { duration: 260ms; easing: ease-in-out; }
             animate opacity { duration: 200ms; }
             body4 := VerticalLayout {
                 y: 0;
@@ -718,8 +709,7 @@ export component PulseWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
-    min-height: lay.preferred-height;
-    max-height: lay.preferred-height;
+    out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> inbox;
@@ -743,7 +733,6 @@ export component PulseWidget inherits Card {
             clip: true;
             height: root.compact ? 0px : body5.preferred-height;
             opacity: root.compact ? 0 : 1;
-            animate height { duration: 260ms; easing: ease-in-out; }
             animate opacity { duration: 200ms; }
             body5 := VerticalLayout {
                 y: 0;

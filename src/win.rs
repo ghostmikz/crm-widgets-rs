@@ -88,8 +88,12 @@ pub fn setup_widget(h: HWND) {
         if !p.0.is_null() {
             SetWindowLongPtrW(h, GWLP_HWNDPARENT, p.0 as isize);
         }
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        let strip = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
+        SetWindowLongPtrW(h, GWL_STYLE, (style & !strip) | WS_POPUP.0 as isize);
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, SET_WINDOW_POS_FLAGS(NO_MOVE.0 | SWP_NOZORDER.0 | SWP_FRAMECHANGED.0));
+        let _ = windows::Win32::UI::Shell::SetWindowSubclass(h, Some(no_frame_proc), 1, 0);
     }
-    add_shadow(h);
     send_to_bottom(h);
 }
 
@@ -192,5 +196,26 @@ pub fn system_scale() -> f32 {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         GetDpiForSystem() as f32 / 96.0
+    }
+}
+
+pub fn round_corners(h: HWND, w: i32, ht: i32, radius: i32) {
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+    unsafe {
+        let rgn = CreateRoundRectRgn(0, 0, w + 1, ht + 1, radius * 2, radius * 2);
+        let _ = SetWindowRgn(h, Some(rgn), true);
+    }
+}
+
+pub fn style_info(h: HWND) -> String {
+    unsafe { format!("style={:#x} ex={:#x}", GetWindowLongPtrW(h, GWL_STYLE), GetWindowLongPtrW(h, GWL_EXSTYLE)) }
+}
+
+unsafe extern "system" fn no_frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+    match msg {
+        WM_NCACTIVATE => LRESULT(1),
+        WM_NCPAINT => LRESULT(0),
+        _ => unsafe { windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp) },
     }
 }

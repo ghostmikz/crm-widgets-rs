@@ -54,6 +54,16 @@ impl Widgets {
         }
     }
 
+    fn pref_h(&self, i: usize) -> f32 {
+        match i {
+            0 => self.month.get_pref_h(),
+            1 => self.today.get_pref_h(),
+            2 => self.week.get_pref_h(),
+            3 => self.next.get_pref_h(),
+            _ => self.pulse.get_pref_h(),
+        }
+    }
+
     fn set_shown(&self, i: usize, v: bool) {
         match i {
             0 => self.month.set_shown(v),
@@ -107,6 +117,8 @@ struct Ui {
     last_pos: RefCell<[PhysicalPosition; 5]>,
     last_h: RefCell<[u32; 5]>,
     dirty: Cell<bool>,
+    anims: RefCell<Vec<Option<slint::Timer>>>,
+    shaped: RefCell<[u32; 5]>,
 }
 
 thread_local! {
@@ -195,6 +207,7 @@ fn render(u: &Ui) {
 fn render_all() {
     if let Some(u) = ui() {
         render(&u);
+        sync_sizes(&u);
     }
 }
 
@@ -457,7 +470,10 @@ fn arrange(u: &Ui, all: bool) {
         if !all && saved.x.is_some() && on_screen(saved.x.unwrap(), saved.y.unwrap_or(0)) {
             continue;
         }
-        win.set_position(pos);
+        if win.position() != pos {
+            win.set_position(pos);
+            win.request_redraw();
+        }
         u.last_pos.borrow_mut()[i] = pos;
         u.last_h.borrow_mut()[i] = size.height;
     }
@@ -469,11 +485,84 @@ fn on_screen(x: i32, y: i32) -> bool {
     x >= l - 20 && x < l + w - 60 && y >= t - 20 && y < t + h - 40
 }
 
+fn target_h(u: &Ui, i: usize) -> u32 {
+    (u.w.pref_h(i) * u.w.window(i).scale_factor()).round() as u32
+}
+
+fn apply_size(u: &Ui, i: usize, h: u32) {
+    let win = u.w.window(i);
+    let scale = win.scale_factor();
+    let w = (320.0 * scale).round() as u32;
+    win.set_size(slint::PhysicalSize::new(w, h));
+    if std::env::var_os("CRMW_DEBUG").is_some() {
+        log(&format!("size {i} -> {h} (pref {})", u.w.pref_h(i)));
+    }
+    if let Some(hwnd) = u.hwnds.borrow().get(i) {
+        if u.shaped.borrow()[i] != h {
+            win::round_corners(*hwnd, w as i32, h as i32, (14.0 * scale).round() as i32);
+            u.shaped.borrow_mut()[i] = h;
+        }
+    }
+}
+
+fn animating(u: &Ui, i: usize) -> bool {
+    u.anims.borrow()[i].is_some()
+}
+
+fn sync_sizes(u: &Ui) {
+    for i in 0..5 {
+        if animating(u, i) || !visible(u, i) {
+            continue;
+        }
+        let to = target_h(u, i);
+        let shaped = u.hwnds.borrow().get(i).is_none() || u.shaped.borrow()[i] == to;
+        if to > 0 && (u.w.window(i).size().height != to || !shaped) {
+            apply_size(u, i, to);
+        }
+    }
+}
+
+fn animate_height(i: usize, from: u32, to: u32, done: impl Fn(&Ui) + 'static) {
+    let Some(u) = ui() else { return };
+    let start = std::time::Instant::now();
+    let timer = slint::Timer::default();
+    let weak = Rc::downgrade(&u);
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(12), move || {
+        let Some(u) = weak.upgrade() else { return };
+        let t = (start.elapsed().as_secs_f32() / 0.26).min(1.0);
+        let e = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+        let h = (from as f32 + (to as f32 - from as f32) * e).round() as u32;
+        apply_size(&u, i, h.max(1));
+        track_moves(&u);
+        if t >= 1.0 {
+            done(&u);
+            let t = u.anims.borrow_mut()[i].take();
+            drop(t);
+            apply_size(&u, i, target_h(&u, i));
+            track_moves(&u);
+        }
+    });
+    u.anims.borrow_mut()[i] = Some(timer);
+}
+
 fn toggle_compact(u: &Ui, i: usize, value: Option<bool>) {
     let c = value.unwrap_or(!u.prefs.borrow().get(i).compact);
+    if c == u.prefs.borrow().get(i).compact && value.is_some() {
+        return;
+    }
     u.prefs.borrow_mut().widget(i).compact = c;
-    u.w.set_compact(i, c);
     u.dirty.set(true);
+    let from = u.w.window(i).size().height;
+    if c {
+        u.w.set_compact(i, true);
+        let to = target_h(u, i);
+        u.w.set_compact(i, false);
+        animate_height(i, from, to, move |u| u.w.set_compact(i, true));
+    } else {
+        u.w.set_compact(i, false);
+        let to = target_h(u, i);
+        animate_height(i, from, to, |_| {});
+    }
 }
 
 fn set_visible(u: &Ui, i: usize, on: bool) {
@@ -543,6 +632,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
             u.prefs.borrow_mut().show_done = v;
             u.dirty.set(true);
             render(u);
+            sync_sizes(u);
         }
         "startup" => {
             let on = !win::startup_enabled();
@@ -618,6 +708,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
             }
         }
     }
+    sync_sizes(u);
     if let Some(t) = u.tray.borrow().as_ref() {
         let p = u.prefs.borrow();
         t.lock.set_checked(p.locked);
@@ -665,6 +756,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_pos: RefCell::new([PhysicalPosition::default(); 5]),
         last_h: RefCell::new([0; 5]),
         dirty: Cell::new(false),
+        anims: RefCell::new((0..5).map(|_| None).collect()),
+        shaped: RefCell::new([0; 5]),
     });
     UI.with(|x| *x.borrow_mut() = Some(u.clone()));
     STATE.with(|s| s.borrow_mut().emp_id = settings.emp_id.clone());
@@ -857,6 +950,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
         win.with_winit_window(|ww| ww.set_skip_taskbar(true));
         let h = hwnd_of(win).unwrap_or_default();
         win::setup_widget(h);
+        log(&format!("widget {i} {}", win::style_info(h)));
         hwnds.push(h);
         u.last_pos.borrow_mut()[i] = win.position();
         u.last_h.borrow_mut()[i] = win.size().height;
@@ -865,6 +959,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
     for i in 0..5 {
         u.w.set_shown(i, true);
     }
+    sync_sizes(u);
     if !u.prefs.borrow().manual {
         arrange(u, true);
     }
@@ -896,6 +991,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
             }
         }
 
+        sync_sizes(&u);
         track_moves(&u);
         ticks.set(ticks.get() + 1);
         if u.dirty.get() && ticks.get() % 4 == 0 {
@@ -992,6 +1088,7 @@ fn track_moves(u: &Ui) {
                 edge = q.y + u.last_h.borrow()[j] as i32;
                 let np = PhysicalPosition::new(q.x, q.y + delta);
                 wj.set_position(np);
+                wj.request_redraw();
                 u.last_pos.borrow_mut()[j] = np;
             }
             u.dirty.set(true);
