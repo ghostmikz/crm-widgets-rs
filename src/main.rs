@@ -927,6 +927,9 @@ fn sync_settings(u: &Ui) {
             name: (*n).into(),
             header: color(t.header),
             header_text: color(t.header_text),
+            header_sub: color(t.header_sub),
+            good: color(t.good),
+            warn: color(t.warn),
             bg: color(t.bg),
             text: color(t.text),
             sub: color(t.sub),
@@ -936,7 +939,8 @@ fn sync_settings(u: &Ui) {
     };
     s.set_accent(color(readable_on_white(themes::get(&p.theme).accent)));
     s.set_theme(p.theme.clone().into());
-    s.set_themes(slint::ModelRc::new(slint::VecModel::from(themes::NAMES.iter().map(swatch).collect::<Vec<_>>())));
+    s.set_themes_a(slint::ModelRc::new(slint::VecModel::from(themes::NAMES[..3].iter().map(swatch).collect::<Vec<_>>())));
+    s.set_themes_b(slint::ModelRc::new(slint::VecModel::from(themes::NAMES[3..].iter().map(swatch).collect::<Vec<_>>())));
     let pos = |list: &[&str], v: &str| list.iter().position(|x| *x == v).unwrap_or(0) as i32;
     s.set_size_index(pos(&PICK_SIZE, &p.size.to_string()));
     s.set_opacity_index(pos(&PICK_OPACITY, &p.opacity.to_string()));
@@ -1080,7 +1084,17 @@ fn apply_scale(u: &Ui) {
     for i in 0..5 {
         let win = u.w.window(i);
         if (win.scale_factor() - scale_factor).abs() > 0.001 {
+            let old = win.scale_factor();
+            let height = win.size().height;
             win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
+            // Resize the window in the same step: Slint draws at the new scale, and a window
+            // still at the old size makes the software renderer stop the app.
+            if !animating(u, i) {
+                apply_size(u, i, ((height as f32 / old * scale_factor).round() as u32).max(1));
+            } else if let Some(t) = u.anims.borrow_mut()[i].take() {
+                drop(t);
+                apply_size(u, i, target_h(u, i).max(1));
+            }
         }
     }
 }
@@ -1106,6 +1120,16 @@ fn open_crm(path: &str) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut settings = crm::Settings::load();
+    // A crash (panic) ends the app at once: write why to error.log first.
+    {
+        let path = settings.data_dir.join("error.log");
+        std::panic::set_hook(Box::new(move |info| {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                let _ = writeln!(f, "{} CRASH {}", Local::now().format("%Y-%m-%d %H:%M:%S"), info);
+            }
+        }));
+    }
     let prefs = Prefs::load(&settings.data_dir);
     let restarted = std::env::args().any(|a| a == "--restarted");
     if !win::single_instance(&settings.data_dir, if restarted { 8000 } else { 0 }) {

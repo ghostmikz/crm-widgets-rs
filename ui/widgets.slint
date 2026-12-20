@@ -914,6 +914,9 @@ export struct Swatch {
     name: string,
     header: color,
     header-text: color,
+    header-sub: color,
+    good: color,
+    warn: color,
     bg: color,
     text: color,
     sub: color,
@@ -1004,25 +1007,40 @@ component WinToggle inherits HorizontalLayout {
     }
 }
 
-component ThemeSquare inherits Rectangle {
+// A theme as a circle: top half the header color, bottom half the background.
+component ThemeCircle inherits VerticalLayout {
     in property <Swatch> s;
     in property <bool> selected;
     in property <color> accent;
+    in property <bool> show-name: true;
     callback clicked();
-    width: 52px;
-    height: 52px;
-    border-radius: 6px;
-    border-width: 2px;
-    border-color: root.selected ? root.accent : ta.has-hover ? #C9C9C9 : transparent;
-    ta := TouchArea { clicked => { root.clicked(); } }
-    Rectangle {
-        x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px;
-        border-radius: 3px;
-        clip: true;
-        border-width: 1px;
-        border-color: #00000014;
-        Rectangle { y: 0px; height: parent.height * 0.45; background: root.s.header; }
-        Rectangle { y: parent.height * 0.45; height: parent.height * 0.55; background: root.s.bg; }
+    spacing: 5px;
+    alignment: start;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: 24px;
+            border-width: 2px;
+            border-color: root.selected ? root.accent : ta.has-hover ? #C9C9C9 : transparent;
+            Rectangle {
+                x: 5px; y: 5px; width: 38px; height: 38px;
+                border-radius: 19px;
+                clip: true;
+                Rectangle { y: 0px; height: 19px; background: root.s.header; }
+                Rectangle { y: 19px; height: 19px; background: root.s.bg; }
+                Rectangle { border-radius: 19px; border-width: 1px; border-color: #0000001F; }
+            }
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        }
+    }
+    if root.show-name: Text {
+        text: root.s.name;
+        font-size: 12px;
+        font-weight: root.selected ? 600 : 400;
+        color: root.selected ? #1B1B1B : #5D5D5D;
+        horizontal-alignment: center;
     }
 }
 
@@ -1036,7 +1054,8 @@ export component SettingsWindow inherits Window {
     in-out property <int> tab;
     in property <color> accent: #1F5FD6;
     in property <string> theme;
-    in property <[Swatch]> themes;
+    in property <[Swatch]> themes-a;
+    in property <[Swatch]> themes-b;
     in-out property <int> size-index;
     in-out property <int> opacity-index;
     in-out property <int> layer-index;
@@ -1092,9 +1111,10 @@ export component SettingsWindow inherits Window {
                                 Text { text: root.theme; font-size: 12px; color: #5D5D5D; }
                             }
                             HorizontalLayout {
-                                spacing: 8px;
+                                spacing: 12px;
                                 alignment: start;
-                                for s in root.themes: ThemeSquare { s: s; selected: root.theme == s.name; accent: root.accent; clicked => { root.act("theme:" + s.name); } }
+                                for s in root.themes-a: ThemeCircle { s: s; show-name: false; selected: root.theme == s.name; accent: root.accent; clicked => { root.act("theme:" + s.name); } }
+                                for s in root.themes-b: ThemeCircle { s: s; show-name: false; selected: root.theme == s.name; accent: root.accent; clicked => { root.act("theme:" + s.name); } }
                             }
                         }
                     }

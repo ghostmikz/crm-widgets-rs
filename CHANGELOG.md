@@ -2,6 +2,17 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.3.2 (2026-12-20)
+
+**Хамт олонд:**
+- Хэмжээ солиход програм унадаг алдааг зассан.
+- Тохиргооны «Загвар» хэсэг дугуй өнгөнүүдтэй болсон.
+
+**Repo:**
+- Fix: a size change could crash the app (software renderer assert: buffer smaller than the window). The window now gets its new size in the same step as the new scale factor.
+- Panics are written to error.log ("CRASH ...") before the app ends.
+- Settings theme picker: one row of circles (header / background halves), the selected one ringed in its accent, name at the right; the click area covers the circle.
+
 ## 0.3.1 (2026-12-20)
 
 **Хамт олонд:**
