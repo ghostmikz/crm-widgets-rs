@@ -258,10 +258,10 @@ fn render(u: &Ui) {
         common!(w.week, 2);
         common!(w.next, 3);
         common!(w.pulse, 4);
-        views::month(&w.month, &s.data, show_done);
+        views::month(&w.month, &s.data, show_done, s.failed.contains_key("items"));
         views::today(&w.today, &s.data);
         views::week(&w.week, &s.data, s.emp_id.as_deref());
-        views::next(&w.next, &s.data, s.emp_id.as_deref());
+        views::next(&w.next, &s.data, s.emp_id.as_deref(), u.prefs.borrow().meeting_min);
         views::pulse(&w.pulse, &s.data, u.prefs.borrow().log_reminder);
 
         if let Some(t) = u.tray.borrow_mut().as_mut() {
@@ -270,10 +270,10 @@ fn render(u: &Ui) {
             let status = if s.error.is_some() { tray::Status::Offline } else if s.last_ok.is_some() { tray::Status::Ok } else { tray::Status::Idle };
             let mut tip = String::from("CRM");
             if !items.is_empty() {
-                tip += &format!(" · {}/{} дууссан", done, items.len());
+                tip += &tr!(" · {}/{} дууссан", " · {}/{} done", done, items.len());
             }
             match (&s.error, s.last_ok) {
-                (Some(_), _) => tip += " · холболтгүй",
+                (Some(_), _) => tip += &tr!(" · холболтгүй", " · offline"),
                 (None, Some(t)) => tip += &format!(" · {}", t.format("%H:%M")),
                 _ => {}
             }
@@ -340,16 +340,18 @@ fn on_msg(m: Msg) {
 #[derive(Clone, PartialEq)]
 struct Snapshot {
     plan: String,
-    unread: i64,
-    inbox: i64,
+    unread: Option<i64>,
+    inbox: Option<i64>,
     /// Goal id -> (status, name shown in the widgets).
     items: HashMap<String, (String, String)>,
 }
 
 fn snapshot(s: &State) -> Snapshot {
-    let num = |k: &str, f: &str| s.data.get(k).and_then(|v| v[f].as_f64()).unwrap_or(0.0) as i64;
-    let emp = s.data.get("plan").and_then(|p| p["employees"].as_array()).and_then(|a| {
-        a.iter().find(|e| Some(views::id_text(&e["id"])) == s.emp_id).or(a.first())
+    // A count the CRM did not give this time is unknown, not zero, so it can't look "new" later.
+    let num = |k: &str, f: &str| if s.failed.contains_key(k) { None } else { s.data.get(k).and_then(|v| v[f].as_f64()).map(|n| n as i64) };
+    let emp = s.data.get("plan").and_then(|p| p["employees"].as_array()).and_then(|a| match &s.emp_id {
+        Some(id) => a.iter().find(|e| views::id_text(&e["id"]) == *id),
+        None => a.first(),
     });
     let mut items = HashMap::new();
     if let Some(arr) = s.data.get("items").and_then(|v| v["items"].as_array()) {
@@ -476,16 +478,20 @@ fn check_alerts(u: &Ui) {
             let (label, hint, _) = views::plan_status(&now.plan);
             list.push((tr!("7 хоногийн төлөвлөгөө: {}", "Week plan: {}", label), hint, Alert::Plan));
         }
-        if pr.alert_messages && now.unread > p.unread {
-            list.push((tr!("Шинэ мэдэгдэл", "New message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", now.unread), Alert::Message));
+        if let (true, Some(n), Some(old)) = (pr.alert_messages, now.unread, p.unread) {
+            if n > old {
+                list.push((tr!("Шинэ мэдэгдэл", "New message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", n), Alert::Message));
+            }
         }
-        if pr.alert_messages && now.inbox > p.inbox {
-            list.push((tr!("Шийдвэр хүлээж байна", "Waiting for your decision"), tr!("{} зүйл таны шийдвэр хүлээж байна.", "{} item(s) need your decision.", now.inbox), Alert::Message));
+        if let (true, Some(n), Some(old)) = (pr.alert_messages, now.inbox, p.inbox) {
+            if n > old {
+                list.push((tr!("Шийдвэр хүлээж байна", "Waiting for your decision"), tr!("{} зүйл таны шийдвэр хүлээж байна.", "{} item(s) need your decision.", n), Alert::Message));
+            }
         }
         for (id, (st, name)) in now.items.iter().filter(|_| pr.alert_goals) {
             if let Some((old, _)) = p.items.get(id) {
                 if old != st {
-                    list.push((name.clone(), tr!("Төлөв: {}", "Status is now: {}", st), Alert::Goal));
+                    list.push((name.clone(), tr!("Төлөв: {}", "Status is now: {}", views::status_text(st)), Alert::Goal));
                 }
             }
         }
@@ -581,7 +587,7 @@ fn open_names(u: &Ui) {
         });
         let _ = std::fs::write(&path, serde_json::to_string_pretty(&serde_json::Value::Object(m)).unwrap_or_default());
     }
-    let _ = std::process::Command::new("notepad").arg(path).spawn();
+    win::open_in_notepad(&path);
 }
 
 fn show_key_dialog(u: &Ui) {
@@ -774,6 +780,8 @@ fn set_visible(u: &Ui, i: usize, on: bool) {
                     setup_window(&u, i);
                 }
                 u.shaped.borrow_mut()[i] = (0, 0);
+                u.last_h.borrow_mut()[i] = 0;
+                u.last_pos.borrow_mut()[i] = u.w.window(i).position();
                 apply_window_prefs(&u);
                 sync_sizes(&u);
                 u.w.set_shown(i, true);
@@ -864,7 +872,7 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
             let _ = slint::quit_event_loop();
         }
         _ => {
-            if let Some((line, name)) = id.strip_prefix("st:").and_then(|s| s.split_once(':')) {
+            if let Some((line, name)) = id.strip_prefix("st:").and_then(|s| s.rsplit_once(':')) {
                 set_status(u, line, name);
             } else if let Some(i) = id.strip_prefix("w:").and_then(|s| s.parse::<usize>().ok()) {
                 let on = !visible(u, i);
@@ -902,6 +910,8 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
             } else if let Some(m) = id.strip_prefix("every:").and_then(|s| s.parse::<u64>().ok()) {
                 u.prefs.borrow_mut().refresh_min = m;
                 u.every.store(m, Ordering::Relaxed);
+                // The refresh thread is waiting with the old interval: wake it so the new one counts.
+                let _ = u.refresh_tx.send(Cmd::Refresh);
                 u.dirty.set(true);
             }
         }
@@ -1036,10 +1046,17 @@ fn install_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join("CrmWidgets"))
 }
 
-/// Run from anywhere (Downloads, a share), the app copies itself to the user's own Programs
-/// folder, no admin needed, and starts from there. A newer copy run later replaces it.
-/// Test runs (CRMW_DATA) and CRMW_NO_INSTALL skip this.
-fn install_and_hand_off() -> bool {
+/// "0.4.0" -> (0, 4, 0); anything unreadable counts as 0.
+fn version_of(s: &str) -> (u32, u32, u32) {
+    let mut p = s.trim().split('.').map(|x| x.trim().parse::<u32>().unwrap_or(0));
+    (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0))
+}
+
+/// Run from anywhere (Downloads, a share), the app installs itself to the user's own Programs
+/// folder (no admin) and starts from there. A newer copy replaces the installed one, asking a
+/// running copy to quit first; an older copy never overwrites a newer one and just starts it.
+/// Test runs (CRMW_DATA) and CRMW_NO_INSTALL skip this. Returns true when this copy should end.
+fn install_and_hand_off(data_dir: &std::path::Path) -> bool {
     if std::env::var_os("CRMW_DATA").is_some() || std::env::var_os("CRMW_NO_INSTALL").is_some() {
         return false;
     }
@@ -1052,8 +1069,32 @@ fn install_and_hand_off() -> bool {
     if same(&me, &target) {
         return false;
     }
-    if std::fs::create_dir_all(&dir).is_err() || std::fs::copy(&me, &target).is_err() {
-        return false;
+    let version_file = dir.join("version.txt");
+    let ours = version_of(env!("CARGO_PKG_VERSION"));
+    let installed = std::fs::read_to_string(&version_file).map(|s| version_of(&s)).unwrap_or((0, 0, 0));
+    let differs = std::fs::read(&target).ok() != std::fs::read(&me).ok();
+    let replace = !target.is_file() || ours > installed || (ours == installed && differs);
+    if replace {
+        // A running copy holds the exe open: ask it to quit, and wait until it has.
+        if !win::single_instance(data_dir, 0) {
+            win::ask_running_copy_to_quit(data_dir);
+            if !win::single_instance(data_dir, 8000) {
+                return true;
+            }
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        let mut copied = false;
+        for _ in 0..10 {
+            if std::fs::copy(&me, &target).is_ok() {
+                copied = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        if !copied {
+            return false;
+        }
+        let _ = std::fs::write(&version_file, env!("CARGO_PKG_VERSION"));
     }
     win::allow_any_foreground();
     std::process::Command::new(&target).arg("--restarted").spawn().is_ok()
@@ -1095,7 +1136,12 @@ fn welcome_go() {
             let Some(u) = ui() else { return };
             match r {
                 Ok(()) => {
-                    win::write_key(&u.dir.join("key.dat"), &token);
+                    if !win::write_key(&u.dir.join("key.dat"), &token) {
+                        log("could not save the key");
+                        u.welcome.set_error(tr!("Токеныг хадгалж чадсангүй. Дахин оролдоно уу.", "Couldn't save the token. Please try again.").into());
+                        u.welcome.set_step(0);
+                        return;
+                    }
                     let _ = u.refresh_tx.send(Cmd::Key(token, ca));
                     win::set_startup(u.welcome.get_startup());
                     u.welcome.set_step(2);
@@ -1113,17 +1159,16 @@ fn welcome_go() {
     });
 }
 
-fn scale_for(size: u8) -> f32 {
-    win::system_scale() * size as f32 / 100.0
-}
-
 /// The widgets' scale: Windows' scale times the Size setting. Set on the widget windows only
 /// (not through SLINT_SCALE_FACTOR, which Slint reads once), so a new size applies live.
 fn apply_scale(u: &Ui) {
     use slint::platform::WindowEvent;
-    let scale_factor = scale_for(u.prefs.borrow().size);
+    let size = u.prefs.borrow().size;
     for i in 0..5 {
         let win = u.w.window(i);
+        // Each window follows its own monitor's Windows scaling, times the Size setting.
+        let hwnd = u.hwnds.borrow().get(i).copied().filter(|h| !h.0.is_null());
+        let scale_factor = hwnd.map(win::window_scale).unwrap_or_else(win::system_scale) * size as f32 / 100.0;
         if (win.scale_factor() - scale_factor).abs() > 0.001 {
             let old = win.scale_factor();
             let height = win.size().height;
@@ -1132,8 +1177,12 @@ fn apply_scale(u: &Ui) {
             // still at the old size makes the software renderer stop the app.
             if !animating(u, i) {
                 apply_size(u, i, ((height as f32 / old * scale_factor).round() as u32).max(1));
-            } else if let Some(t) = u.anims.borrow_mut()[i].take() {
+            } else {
+                let t = u.anims.borrow_mut()[i].take();
                 drop(t);
+                // The animation's last step (shrinking for good) won't run: apply it here.
+                let compact = u.prefs.borrow().get(i).compact;
+                u.w.set_compact(i, compact);
                 apply_size(u, i, target_h(u, i).max(1));
             }
         }
@@ -1155,8 +1204,7 @@ fn open_crm(path: &str) {
         }
         return;
     }
-    let url = format!("{}{}", crm::CRM_BASE, path);
-    let _ = std::process::Command::new("explorer").arg(url).spawn();
+    win::open(&format!("{}{}", crm::CRM_BASE, path));
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -1173,12 +1221,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let prefs = Prefs::load(&settings.data_dir);
     let restarted = std::env::args().any(|a| a == "--restarted");
+    if !restarted && install_and_hand_off(&settings.data_dir) {
+        return Ok(());
+    }
     if !win::single_instance(&settings.data_dir, if restarted { 8000 } else { 0 }) {
         return Ok(());
     }
-    if install_and_hand_off() {
-        return Ok(());
-    }
+    let _ = win::quit_requested(&settings.data_dir);
     notify::register(&settings.data_dir, "CRM виджет");
     if let Some(p) = prefs.ca_path.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
         settings.ca_path = p;
@@ -1321,6 +1370,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 status_menu(&u, i, &line);
             }
         });
+        b.on_row_open(|link, open| views::set_row_open(&link, open));
         b.on_resized(move |_| {
             slint::Timer::single_shot(Duration::ZERO, move || {
                 if let Some(u) = ui() {
@@ -1350,7 +1400,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             u.prefs.borrow_mut().ca_path = Some(ca.display().to_string());
             u.dirty.set(true);
             if !key.trim().is_empty() {
-                win::write_key(&u.dir.join("key.dat"), &key);
+                if !win::write_key(&u.dir.join("key.dat"), &key) {
+                    log("could not save the key");
+                    toast(&u, tr!("Токен хадгалагдсангүй", "Token not saved"), tr!("Токеныг хадгалж чадсангүй. Дахин оролдоно уу.", "Couldn't save the token. Please try again."), Alert::Error);
+                }
             }
             if let Some(k) = win::read_key(&u.dir.join("key.dat")) {
                 let _ = u.refresh_tx.send(Cmd::Key(k, ca));
@@ -1431,12 +1484,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(u) = ui() else { return };
         let today = Local::now().date_naive().num_days_from_ce() as u32;
         if u.day.get() != today {
+            let first = u.day.get() == 0;
             u.day.set(today);
             render_all();
+            if !first {
+                // A new day (a new week on Monday): the data is yesterday's until refreshed.
+                let _ = u.refresh_tx.send(Cmd::Refresh);
+            }
         } else {
             STATE.with(|s| {
                 let s = s.borrow();
-                views::next(&u.w.next, &s.data, s.emp_id.as_deref());
+                views::next(&u.w.next, &s.data, s.emp_id.as_deref(), u.prefs.borrow().meeting_min);
             });
         }
         check_meetings(&u);
@@ -1578,11 +1636,49 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
             if !first {
                 let manual = u.prefs.borrow().manual;
                 let off = (0..5).any(|i| {
-                    let p = u.w.window(i).position();
-                    visible(&u, i) && (p.x < wa.0 - 20 || p.y < wa.1 - 20 || p.x + 40 > wa.2 || p.y + 40 > wa.3)
+                    let (p, s) = (u.w.window(i).position(), u.w.window(i).size());
+                    visible(&u, i) && !win::on_a_monitor(p.x, p.y, s.width as i32, s.height as i32)
                 });
                 if !manual || off {
                     arrange(&u, true);
+                }
+            }
+        }
+        // An update asked this copy to step aside.
+        if win::quit_requested(&u.dir) {
+            log("quitting for an update");
+            save(&u);
+            *u.tray.borrow_mut() = None;
+            let _ = slint::quit_event_loop();
+            return;
+        }
+        // Explorer restarted and took the widget windows (owned by the desktop) with it:
+        // start again, which rebuilds everything.
+        if (0..5).any(|i| visible(&u, i) && !u.hwnds.borrow()[i].0.is_null() && !win::is_window(u.hwnds.borrow()[i])) {
+            log("widget windows are gone (Explorer restarted?): restarting");
+            save(&u);
+            *u.tray.borrow_mut() = None;
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--restarted").spawn();
+            }
+            let _ = slint::quit_event_loop();
+            return;
+        }
+        // Explorer restarted: the desktop window is a new one, so hang the widgets on it again
+        // (that is what keeps them on the desktop through Win+D).
+        if u.prefs.borrow().layer == "desktop" {
+            for h in u.hwnds.borrow().iter().filter(|h| win::is_window(**h)) {
+                if !win::owned_by_desktop(*h) {
+                    win::set_desktop_owner(*h, true);
+                }
+            }
+        }
+        // Changing the layer makes Slint rewrite the window styles, which drops see-through.
+        let opacity = u.prefs.borrow().opacity;
+        if opacity < 100 {
+            for h in u.hwnds.borrow().iter().filter(|h| win::is_window(**h)) {
+                if !win::is_layered(*h) {
+                    win::set_opacity(*h, opacity);
                 }
             }
         }
@@ -1642,7 +1738,7 @@ fn setup_desktop(u: &Rc<Ui>) -> slint::Timer {
 }
 
 fn snap(u: &Ui, i: usize) {
-    let wa = win::work_area();
+    let wa = u.hwnds.borrow().get(i).copied().filter(|h| win::is_window(*h)).map(win::work_area_of).unwrap_or_else(win::work_area);
     let win = u.w.window(i);
     let s = win.scale_factor();
     let gap = (8.0 * s).round() as i32;

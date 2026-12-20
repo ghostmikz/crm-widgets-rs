@@ -79,6 +79,10 @@ pub fn fetch_all(client: &mut Client, emp_id: Option<String>) -> Result<Outcome,
             run(vec![("items", "search_work_items", json!({ "developerEmployeeId": id, "limit": 100 }))], &mut out);
         }
     }
+    if out.emp_id.is_none() {
+        // Without the employee there is no goal list to read; say so instead of loading forever.
+        out.failed.insert("items", "no employee id".into());
+    }
     if out.data.is_empty() {
         return Err(first_err.unwrap_or(CrmError::Other("no data".into())));
     }

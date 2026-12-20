@@ -2,6 +2,25 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.4.1 (2026-12-20)
+
+**Хамт олонд:**
+- Шинэ хувилбарыг програм ажиллаж байхад суулгаж болно: хуучин нь өөрөө хаагдаж шинэ нь асна. (0.4.0 болон түүнээс өмнөхөөс шилжихдээ нэг удаа «Гарах» дарна.)
+- Хуучин exe шинэ суусан хувилбарыг дарж бичихгүй.
+- Давхарга солиход тунгалаг байдал алдагдахгүй болсон.
+- Explorer дахин асахад виджетүүд ширээн дээрээ хэвээр үлдэнэ.
+- Шинэчлэх давтамжийг солиход шууд хэрэгжинэ.
+- Тохиргооны файлд алдаа гарвал бүх тохиргоо арилахгүй.
+- Бусад жижиг алдаа засагдсан.
+
+**Repo:**
+- Install: version.txt next to the installed exe; a newer (or same-version, different) exe asks the running copy to quit via a named event, waits for the mutex, copies, restarts; an older exe only starts the installed one.
+- Opacity re-applied when Slint rewrites window styles (layer change); widgets re-owned by the new Progman after Explorer restarts; restart if widget windows are gone.
+- Refresh wakes on an interval change and on a new day; count alerts skip unknown counts; per-window DPI scale; monitor-aware off-screen check and snapping; drag uses MK_LBUTTON.
+- Prefs: per-field fallback instead of a full reset, values snapped to the offered choices, atomic save.
+- Views/meetings: English "X of Y done", status names in English, Up next cleared after the last meeting, 15-minute default meeting length, reminder-aware colour, Month message when goals can't be read, no fallback to another employee, opened rows remembered.
+- Smaller: ShellExecuteW for links, notepad by full path, rsplit_once for status ids, region freed on failure, key save errors shown, compact restored when a scale change cancels its animation.
+
 ## 0.4.0 (2026-12-20)
 
 **Хамт олонд:**

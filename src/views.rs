@@ -54,7 +54,24 @@ fn row(dot: u32, name: &str, right: &str, right_color: u32, name_color: u32, lin
         strong: false,
         full: SharedString::new(),
         detail: SharedString::new(),
+        open: false,
     }
+}
+
+thread_local! {
+    /// Goal rows the user opened, by link, so a refresh keeps them open.
+    pub static OPEN_ROWS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+pub fn set_row_open(link: &str, open: bool) {
+    OPEN_ROWS.with(|o| {
+        let mut o = o.borrow_mut();
+        if open {
+            o.insert(link.to_string());
+        } else {
+            o.remove(link);
+        }
+    });
 }
 
 fn num(v: &Value) -> f64 {
@@ -149,7 +166,7 @@ fn work_days_left(data: &Data, today: NaiveDate) -> i32 {
     n
 }
 
-pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
+pub fn month(ui: &MonthWidget, data: &Data, show_done: bool, items_failed: bool) {
     let now = Local::now();
     let today = now.date_naive();
     let title = crate::tr!("{}-р сарын зорилт", "{} goals", if crate::i18n::en() { MONTH_EN[today.month0() as usize].to_string() } else { today.month().to_string() });
@@ -162,6 +179,8 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
     if items.is_empty() {
         if data.get("items").is_some() {
             ui.set_message(crate::tr!("Энэ сард зорилт алга.", "No goals this month.").into());
+        } else if items_failed {
+            ui.set_message(crate::tr!("Зорилтын жагсаалтыг CRM-ээс уншиж чадсангүй.", "Couldn't read your goals from the CRM.").into());
         }
         return;
     }
@@ -233,6 +252,7 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool) {
 /// What a goal row shows when clicked open: its full name (if the row shows a shorter one)
 /// and one line of facts.
 fn item_detail(r: &mut ListRow, it: &Value) {
+    r.open = OPEN_ROWS.with(|o| o.borrow().contains(r.link.as_str()));
     let full = s(&it["description"]).trim().to_string();
     if full != r.name.as_str() {
         r.full = full.into();
@@ -249,7 +269,7 @@ fn item_detail(r: &mut ListRow, it: &Value) {
     }
     let st = s(&it["devStatus"]);
     if !st.is_empty() {
-        parts.push(st);
+        parts.push(status_text(&st));
     }
     let p = num(&it["progress"]);
     if p > 0.0 && p < 100.0 {
@@ -279,7 +299,7 @@ pub fn today(ui: &TodayWidget, data: &Data) {
     let done_n = lines.iter().filter(|l| s(&l["status"]) == "D").count();
     ui.set_actual(fmt_num(actual).into());
     ui.set_of_planned(crate::tr!("/ {} цаг", "of {} h", fmt_num(planned)).into());
-    ui.set_done_text(crate::tr!("{}-аас {} нь дууссан", "{} of {} done", lines.len(), done_n).into());
+    ui.set_done_text(if crate::i18n::en() { format!("{done_n} of {} done", lines.len()) } else { format!("{}-аас {done_n} нь дууссан", lines.len()) }.into());
     ui.set_compact_sub(format!("{} / {}", fmt_num(actual), fmt_hours(planned)).into());
     let frac = if planned > 0.0 { actual / planned } else { 0.0 };
     ui.set_frac(frac as f32);
@@ -312,12 +332,10 @@ pub fn today(ui: &TodayWidget, data: &Data) {
 
 fn employee<'a>(plan: &'a Value, emp_id: Option<&str>) -> Option<&'a Value> {
     let emps = plan["employees"].as_array()?;
-    if let Some(id) = emp_id {
-        if let Some(e) = emps.iter().find(|e| s(&e["id"]) == id) {
-            return Some(e);
-        }
+    match emp_id {
+        Some(id) => emps.iter().find(|e| s(&e["id"]) == id),
+        None => emps.first(),
     }
-    emps.first()
 }
 
 pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
@@ -371,7 +389,7 @@ pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
     ui.set_compact_sub(label.into());
 }
 
-pub fn next(ui: &NextWidget, data: &Data, emp_id: Option<&str>) {
+pub fn next(ui: &NextWidget, data: &Data, emp_id: Option<&str>, remind_min: i64) {
     ui.set_compact_title(crate::tr!("Удахгүй", "Up next").into());
     ui.set_compact_sub(crate::tr!("хурал алга", "no meetings").into());
     let plans: Vec<&Value> = ["plan", "plannext"].iter().filter_map(|k| data.get(k)).collect();
@@ -379,8 +397,12 @@ pub fn next(ui: &NextWidget, data: &Data, emp_id: Option<&str>) {
         return;
     }
     let ms = meetings::from_plans(&plans, emp_id);
-    match meetings::view(&ms) {
-        None => ui.set_message(crate::tr!("Ойрын хурал алга.", "No meetings coming up.").into()),
+    match meetings::view(&ms, remind_min) {
+        None => {
+            ui.set_message(crate::tr!("Ойрын хурал алга.", "No meetings coming up.").into());
+            ui.set_countdown_sub(SharedString::new());
+            ui.set_later(model(Vec::new()));
+        }
         Some(v) => {
             ui.set_message(SharedString::new());
             ui.set_compact_sub(v.countdown.clone().into());
@@ -450,6 +472,23 @@ pub fn pulse(ui: &PulseWidget, data: &Data, log_reminder: bool) {
         })
         .unwrap_or_default();
     ui.set_notes(model(notes));
+}
+
+/// A work item's development status as the CRM writes it (Mongolian), in the chosen language.
+pub fn status_text(st: &str) -> String {
+    if !crate::i18n::en() {
+        return st.to_string();
+    }
+    match st {
+        "Дууссан" => "Done",
+        "Эхлээгүй" => "Not started",
+        "Хийгдэж буй" | "Хийгдэж байгаа" | "Хийгдэж байна" => "In progress",
+        "Шинэ" => "New",
+        "Хүлээгдэж буй" => "Waiting",
+        "Тест" | "Тестлэж буй" => "Testing",
+        other => other,
+    }
+    .to_string()
 }
 
 pub fn plan_status(code: &str) -> (String, String, u32) {

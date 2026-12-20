@@ -54,21 +54,62 @@ impl Prefs {
         dir.join("state-rs.json")
     }
 
+    /// Reads the settings. A value that can't be read only loses that value (it falls back to
+    /// its default); a file that isn't JSON at all is kept as state-rs.bad.json.
     pub fn load(dir: &PathBuf) -> Prefs {
         let Ok(text) = std::fs::read_to_string(Self::path(dir)) else { return Prefs::default() };
-        match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
-            Ok(p) => p,
-            Err(_) => {
+        let mut p = match serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) {
+            Ok(serde_json::Value::Object(map)) => match serde_json::from_value::<Prefs>(serde_json::Value::Object(map.clone())) {
+                Ok(p) => p,
+                Err(_) => {
+                    let good: serde_json::Map<String, serde_json::Value> = map
+                        .into_iter()
+                        .filter(|(k, v)| serde_json::from_value::<Prefs>(serde_json::json!({ k.as_str(): v })).is_ok())
+                        .collect();
+                    serde_json::from_value(serde_json::Value::Object(good)).unwrap_or_default()
+                }
+            },
+            _ => {
                 let _ = std::fs::rename(Self::path(dir), dir.join("state-rs.bad.json"));
                 Prefs::default()
             }
+        };
+        p.tidy();
+        p
+    }
+
+    /// Brings hand-edited or old values back to ones the app offers.
+    fn tidy(&mut self) {
+        fn nearest<T: Copy + Into<i64>>(v: T, allowed: &[T]) -> T {
+            *allowed.iter().min_by_key(|a| ((**a).into() - v.into()).abs()).unwrap()
+        }
+        self.size = nearest(self.size, &[85, 100, 120]);
+        self.opacity = nearest(self.opacity, &[100, 90, 75]);
+        self.meeting_min = nearest(self.meeting_min, &[5, 10, 15]);
+        self.refresh_min = nearest(self.refresh_min.min(60) as i64, &[2, 5, 10, 15]) as u64;
+        if !["desktop", "normal", "top"].contains(&self.layer.as_str()) {
+            self.layer = "desktop".into();
+        }
+        if !["top-right", "top-left", "bottom-right", "bottom-left"].contains(&self.corner.as_str()) {
+            self.corner = "top-right".into();
+        }
+        if !crate::themes::NAMES.contains(&self.theme.as_str()) {
+            self.theme = "Ocean".into();
+        }
+        if self.lang != "en" {
+            self.lang = "mn".into();
         }
     }
 
+    /// Writes a new file and swaps it in, so a crash or power cut mid-write can't leave a
+    /// half-written settings file.
     pub fn save(&self, dir: &PathBuf) {
         let _ = std::fs::create_dir_all(dir);
         if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(Self::path(dir), s);
+            let tmp = dir.join("state-rs.json.tmp");
+            if std::fs::write(&tmp, s).is_ok() {
+                let _ = std::fs::rename(&tmp, Self::path(dir));
+            }
         }
     }
 

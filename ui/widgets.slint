@@ -33,6 +33,8 @@ export global Bridge {
     callback compact(int);
     callback menu(int);
     callback pick(string);
+    // A goal row was opened or closed (its link identifies it).
+    callback row-open(string, bool);
     // The widget's content height changed (a row opened, the done list shown, new data).
     callback resized(int);
     in-out property <int> me;
@@ -59,6 +61,8 @@ export struct ListRow {
     // Click to open: the full name and one line of details.
     full: string,
     detail: string,
+    // Open (detail shown) when the row is made; the app remembers it across refreshes.
+    open: bool,
 }
 
 component IconButton inherits Rectangle {
@@ -249,7 +253,7 @@ component Section inherits HorizontalLayout {
 
 component Row inherits Rectangle {
     in property <ListRow> data;
-    property <bool> open;
+    property <bool> open: root.data.open;
     property <bool> can-open: root.data.detail != "";
     min-height: lay.preferred-height;
     border-radius: 5px;
@@ -262,6 +266,7 @@ component Row inherits Rectangle {
                 Bridge.pick(root.data.key);
             } else if (root.can-open) {
                 root.open = !root.open;
+                Bridge.row-open(root.data.link, root.open);
             } else if (root.data.link != "") {
                 Bridge.open(root.data.link);
             }

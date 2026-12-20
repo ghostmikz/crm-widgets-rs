@@ -18,12 +18,11 @@ pub fn week_start(d: NaiveDate) -> NaiveDate {
 
 fn employee<'a>(plan: &'a Value, emp_id: Option<&str>) -> Option<&'a Value> {
     let emps = plan["employees"].as_array()?;
-    if let Some(id) = emp_id {
-        if let Some(e) = emps.iter().find(|e| id_str(&e["id"]).as_deref() == Some(id)) {
-            return Some(e);
-        }
+    match emp_id {
+        // A known id that is not in the list: show nobody's meetings rather than someone else's.
+        Some(id) => emps.iter().find(|e| id_str(&e["id"]).as_deref() == Some(id)),
+        None => emps.first(),
     }
-    emps.first()
 }
 
 fn id_str(v: &Value) -> Option<String> {
@@ -47,7 +46,13 @@ pub fn from_plans(plans: &[&Value], emp_id: Option<&str>) -> Vec<Meeting> {
                 continue;
             }
             let (Ok(d), Ok(t)) = (NaiveDate::parse_from_str(date, "%Y-%m-%d"), NaiveTime::parse_from_str(st, "%H:%M")) else { continue };
-            let hours = m["hours"].as_f64().unwrap_or(0.0);
+            let hours = match &m["hours"] {
+                Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                Value::String(s) => s.trim().parse().unwrap_or(0.0),
+                _ => 0.0,
+            };
+            // No length given: count it as 15 minutes so it shows as "Now" instead of vanishing.
+            let hours = if hours > 0.0 { hours } else { 0.25 };
             let start = d.and_time(t);
             out.push(Meeting { title: title.to_string(), start, end: start + Duration::minutes((hours * 60.0).round() as i64), hours });
         }
@@ -95,7 +100,7 @@ pub struct View {
     pub later: Vec<(String, String)>,
 }
 
-pub fn view(meetings: &[Meeting]) -> Option<View> {
+pub fn view(meetings: &[Meeting], remind_min: i64) -> Option<View> {
     let now = Local::now().naive_local();
     let upcoming: Vec<&Meeting> = meetings.iter().filter(|m| m.end > now).collect();
     let m = upcoming.first()?;
@@ -114,7 +119,7 @@ pub fn view(meetings: &[Meeting]) -> Option<View> {
             countdown = crate::tr!("{}-н дараа", "in {}", format_span(span));
             sub = crate::tr!("{} эхэлнэ", "starts {}", format_when(m.start, now));
         }
-        color = if span.num_minutes() <= 10 { 0xE08A1E } else { 0x1F5FD6 };
+        color = if span.num_minutes() <= remind_min { 0xE08A1E } else { 0x1F5FD6 };
     }
     let later = upcoming.iter().skip(1).take(4).map(|x| (x.title.clone(), format_when(x.start, now))).collect();
     Some(View { title: m.title.clone(), when, countdown, countdown_sub: sub, color, later })

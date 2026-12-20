@@ -19,7 +19,7 @@ use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LocalFree, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub fn read_key(path: &Path) -> Option<String> {
@@ -164,12 +164,13 @@ pub fn start_drag(h: HWND) {
     }
 }
 
-fn drag_step(h: HWND, msg: u32, lp: LPARAM) {
+fn drag_step(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
     let Some((dh, dx, dy, sx, sy)) = DRAG.get() else { return };
     if dh != h.0 as isize {
         return;
     }
-    let held = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
+    // MK_LBUTTON is the logical left button, so this also works with swapped mouse buttons.
+    let held = wp.0 & 0x0001 != 0;
     match msg {
         WM_MOUSEMOVE if held => unsafe {
             let mut pt = Default::default();
@@ -269,18 +270,72 @@ pub fn system_scale() -> f32 {
 
 /// Rounded corners as a window region: DWMWCP_ROUND alone leaves these frameless windows square.
 pub fn round_corners(h: HWND, w: i32, ht: i32, radius: i32) {
-    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+    if h.0.is_null() || unsafe { !IsWindow(Some(h)).as_bool() } {
+        return;
+    }
     unsafe {
         let rgn = CreateRoundRectRgn(0, 0, w + 1, ht + 1, radius * 2, radius * 2);
-        let _ = SetWindowRgn(h, Some(rgn), true);
+        // On success the window owns the region; otherwise it is ours to free.
+        if SetWindowRgn(h, Some(rgn), true) == 0 {
+            let _ = DeleteObject(rgn.into());
+        }
     }
+}
+
+/// The window still exists (Explorer restarting takes windows owned by the desktop with it).
+pub fn is_window(h: HWND) -> bool {
+    !h.0.is_null() && unsafe { IsWindow(Some(h)).as_bool() }
+}
+
+/// Windows' scaling for the monitor this window is on (1.0 = 100%).
+pub fn window_scale(h: HWND) -> f32 {
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    match unsafe { GetDpiForWindow(h) } {
+        0 => system_scale(),
+        dpi => dpi as f32 / 96.0,
+    }
+}
+
+/// The work area (screen minus taskbar) of the monitor this window is on.
+pub fn work_area_of(h: HWND) -> RECT {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    unsafe {
+        let mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut info).as_bool() { info.rcWork } else { work_area() }
+    }
+}
+
+/// Some part of this rectangle is on a monitor that is connected now.
+pub fn on_a_monitor(x: i32, y: i32, w: i32, h: i32) -> bool {
+    use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+    let r = RECT { left: x, top: y, right: x + w.max(1), bottom: y + h.max(1) };
+    unsafe { !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_invalid() }
+}
+
+/// Opens a link (or file) the way Windows does by default, without searching the app's folder
+/// for a program to run.
+pub fn open(target: &str) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let target = windows::core::HSTRING::from(target);
+    unsafe {
+        ShellExecuteW(None, w!("open"), &target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
+/// Opens a text file in Notepad from the Windows folder (never a notepad.exe next to the app).
+pub fn open_in_notepad(path: &Path) {
+    let windir = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into());
+    let _ = std::process::Command::new(windir.join("System32").join("notepad.exe")).arg(path).spawn();
 }
 
 unsafe extern "system" fn no_frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
     let desktop = DESKTOP_MODE.load(Ordering::Relaxed);
     if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONUP | WM_CAPTURECHANGED) {
-        drag_step(h, msg, lp);
+        drag_step(h, msg, wp, lp);
     }
     match msg {
         WM_NCACTIVATE => LRESULT(1),
@@ -298,13 +353,52 @@ unsafe extern "system" fn no_frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
 }
 
 /// With `wait_ms`, waits for a closing copy (a restart for a new size) to let go.
+fn instance_name(dir: &Path, suffix: &str) -> Vec<u16> {
+    format!("Local\\CrmWidgetsRs-{:x}{suffix}", dir.display().to_string().bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ b as u64))
+        .encode_utf16()
+        .chain([0])
+        .collect()
+}
+
+fn quit_event(dir: &Path) -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::System::Threading::CreateEventW;
+    let name = instance_name(dir, "-quit");
+    unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())).ok() }
+}
+
+/// Asks the copy that is running (same data folder) to save and quit, e.g. for an update.
+pub fn ask_running_copy_to_quit(dir: &Path) {
+    use windows::Win32::System::Threading::SetEvent;
+    if let Some(e) = quit_event(dir) {
+        // The handle stays open until this (short-lived) process ends.
+        unsafe { let _ = SetEvent(e); }
+    }
+}
+
+/// For the running copy: true once another copy asked it to quit. The first call also
+/// clears a request left over from before this copy started.
+pub fn quit_requested(dir: &Path) -> bool {
+    use windows::Win32::System::Threading::{ResetEvent, WaitForSingleObject};
+    use windows::Win32::Foundation::WAIT_OBJECT_0;
+    thread_local! {
+        static EVENT: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
+    }
+    let e = match EVENT.get() {
+        Some(e) => windows::Win32::Foundation::HANDLE(e as _),
+        None => {
+            let Some(e) = quit_event(dir) else { return false };
+            unsafe { let _ = ResetEvent(e); }
+            EVENT.set(Some(e.0 as isize));
+            return false;
+        }
+    };
+    unsafe { WaitForSingleObject(e, 0) == WAIT_OBJECT_0 }
+}
+
 pub fn single_instance(dir: &Path, wait_ms: u64) -> bool {
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = format!("Local\\CrmWidgetsRs-{:x}", dir.display().to_string().bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ b as u64))
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let name = instance_name(dir, "");
     let start = std::time::Instant::now();
     loop {
         unsafe {
@@ -327,6 +421,16 @@ pub fn set_desktop_owner(h: HWND, on: bool) {
         let owner = if on { progman().0 as isize } else { 0 };
         SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner);
     }
+}
+
+/// Owned by the current desktop window (after Explorer restarts there is a new one).
+pub fn owned_by_desktop(h: HWND) -> bool {
+    let p = progman();
+    !p.0.is_null() && unsafe { GetWindow(h, GW_OWNER) }.map(|o| o == p).unwrap_or(false)
+}
+
+pub fn is_layered(h: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize != 0 }
 }
 
 pub fn is_topmost(h: HWND) -> bool {
