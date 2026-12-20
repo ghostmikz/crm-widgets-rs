@@ -184,6 +184,7 @@ struct Ui {
     prev: RefCell<Option<Snapshot>>,
     meeting_alerts: RefCell<HashMap<String, NaiveDateTime>>,
     toast_gen: Cell<u32>,
+    toast_link: RefCell<String>,
     every: Arc<AtomicU64>,
     placed: Cell<bool>,
     last_pos: RefCell<[PhysicalPosition; 5]>,
@@ -229,7 +230,7 @@ fn render(u: &Ui) {
         let stale_for = |i: usize| -> SharedString {
             if s.error.is_some() {
                 return match s.last_ok {
-                    Some(t) => tr!("Холболтгүй · {}-ны мэдээлэл", "Offline · data from {}", t.format("%H:%M")).into(),
+                    Some(t) => tr!("Холболтгүй, {}-ны мэдээлэл", "Offline, data from {}", t.format("%H:%M")).into(),
                     None => SharedString::new(),
                 };
             }
@@ -318,7 +319,7 @@ fn on_msg(m: Msg) {
                 if let Some(u) = ui() {
                     let alerts = u.prefs.borrow().alerts;
                     u.prefs.borrow_mut().alerts = true;
-                    toast(&u, tr!("Төлөв өөрчлөгдсөнгүй", "Status not changed"), e);
+                    toast(&u, tr!("Төлөв өөрчлөгдсөнгүй", "Status not changed"), e, Alert::Error);
                     u.prefs.borrow_mut().alerts = alerts;
                 }
                 return;
@@ -340,7 +341,8 @@ struct Snapshot {
     plan: String,
     unread: i64,
     inbox: i64,
-    items: HashMap<String, String>,
+    /// Goal id -> (status, name shown in the widgets).
+    items: HashMap<String, (String, String)>,
 }
 
 fn snapshot(s: &State) -> Snapshot {
@@ -351,7 +353,9 @@ fn snapshot(s: &State) -> Snapshot {
     let mut items = HashMap::new();
     if let Some(arr) = s.data.get("items").and_then(|v| v["items"].as_array()) {
         for it in arr {
-            items.insert(views::id_text(&it["id"]), it["devStatus"].as_str().unwrap_or("").to_string());
+            let id = views::id_text(&it["id"]);
+            let name = views::alias(&id, it["description"].as_str().unwrap_or(""));
+            items.insert(id, (it["devStatus"].as_str().unwrap_or("").to_string(), name));
         }
     }
     Snapshot {
@@ -375,13 +379,42 @@ pub fn log(msg: &str) {
     }
 }
 
-fn toast(u: &Ui, head: String, body: String) {
+/// What an alert is about: sets its dot, its button and the page the button opens.
+#[derive(Clone, Copy)]
+enum Alert {
+    Message,
+    Plan,
+    Goal,
+    Meeting,
+    Many,
+    Error,
+}
+
+impl Alert {
+    fn look(self) -> (u32, String, &'static str) {
+        match self {
+            Alert::Message => (views::ACCENT, tr!("Мэдэгдлийг нээх", "Open messages"), "/notifications"),
+            Alert::Plan => (views::ACCENT, tr!("Төлөвлөгөө нээх", "Open the plan"), "/plan"),
+            Alert::Goal => (views::GOOD, tr!("Өдрийн хуудас нээх", "Open the daily page"), "/daily"),
+            Alert::Meeting => (views::WARN, tr!("Хаах", "Close"), ""),
+            Alert::Many => (views::ACCENT, tr!("CRM нээх", "Open CRM"), "/daily"),
+            Alert::Error => (views::BAD, String::new(), ""),
+        }
+    }
+}
+
+fn toast(u: &Ui, head: String, body: String, kind: Alert) {
     if !u.prefs.borrow().alerts {
         log("alert skipped: alerts off");
         return;
     }
+    let (dot, action, link) = kind.look();
+    *u.toast_link.borrow_mut() = link.to_string();
     u.toast.set_head(head.into());
     u.toast.set_body(body.into());
+    u.toast.set_dot(views::rgb(dot));
+    u.toast.set_action(action.into());
+    u.toast.set_when(Local::now().format("%H:%M").to_string().into());
     u.toast.set_shown(false);
     if let Err(e) = u.toast.show() {
         log(&format!("alert show failed: {e}"));
@@ -396,6 +429,9 @@ fn toast(u: &Ui, head: String, body: String) {
             let size = t.window().size();
             let gap = (12.0 * t.window().scale_factor()).round() as i32;
             t.window().set_position(PhysicalPosition::new(wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap));
+            if let Some(h) = hwnd_of(t.window()) {
+                win::round_corners(h, size.width as i32, size.height as i32, (8.0 * t.window().scale_factor()).round() as i32);
+            }
             t.set_shown(true);
         }
     });
@@ -410,16 +446,16 @@ fn toast(u: &Ui, head: String, body: String) {
     });
 }
 
-fn toast_many(u: &Ui, list: Vec<(String, String)>) {
+fn toast_many(u: &Ui, list: Vec<(String, String, Alert)>) {
     match list.len() {
         0 => {}
         1 => {
-            let (h, b) = list.into_iter().next().unwrap();
-            toast(u, h, b);
+            let (h, b, k) = list.into_iter().next().unwrap();
+            toast(u, h, b, k);
         }
         _ => {
-            let body = list.iter().map(|(h, b)| format!("{h}: {b}")).collect::<Vec<_>>().join("\n");
-            toast(u, tr!("CRM-д {} шинэ зүйл", "{} CRM updates", list.len()), body);
+            let body = list.iter().map(|(h, b, _)| format!("{h}: {b}")).collect::<Vec<_>>().join("\n");
+            toast(u, tr!("CRM-д {} шинэ зүйл", "{} CRM updates", list.len()), body, Alert::Many);
         }
     }
 }
@@ -431,18 +467,18 @@ fn check_alerts(u: &Ui) {
         let mut list = Vec::new();
         if !now.plan.is_empty() && now.plan != p.plan && !p.plan.is_empty() {
             let (label, hint, _) = views::plan_status(&now.plan);
-            list.push((tr!("7 хоногийн төлөвлөгөө: {}", "Week plan: {}", label), hint));
+            list.push((tr!("7 хоногийн төлөвлөгөө: {}", "Week plan: {}", label), hint, Alert::Plan));
         }
         if now.unread > p.unread {
-            list.push((tr!("CRM-д шинэ мэдэгдэл", "New CRM message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", now.unread)));
+            list.push((tr!("Шинэ мэдэгдэл", "New message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", now.unread), Alert::Message));
         }
         if now.inbox > p.inbox {
-            list.push((tr!("CRM", "CRM inbox"), tr!("{} зүйл таны шийдвэр хүлээж байна.", "{} item(s) need your decision.", now.inbox)));
+            list.push((tr!("Шийдвэр хүлээж байна", "Waiting for your decision"), tr!("{} зүйл таны шийдвэр хүлээж байна.", "{} item(s) need your decision.", now.inbox), Alert::Message));
         }
-        for (id, st) in &now.items {
-            if let Some(old) = p.items.get(id) {
+        for (id, (st, name)) in &now.items {
+            if let Some((old, _)) = p.items.get(id) {
                 if old != st {
-                    list.push((tr!("Зорилтын төлөв", "Goal status"), tr!("Төлөв: {}", "Status is now: {}", st)));
+                    list.push((name.clone(), tr!("Төлөв: {}", "Status is now: {}", st), Alert::Goal));
                 }
             }
         }
@@ -463,7 +499,7 @@ fn check_meetings(u: &Ui) {
         let mins = (m.start - now).num_minutes();
         let key = format!("{}{}", m.title, m.start);
         if mins >= 0 && mins <= 10 && u.meeting_alerts.borrow_mut().insert(key, m.start).is_none() {
-            toast(u, m.title.clone(), tr!("{}-д эхэлнэ ({}-н дараа).", "Starts at {} (in {}).", m.start.format("%H:%M"), meetings::format_span(m.start - now)));
+            toast(u, tr!("{} {}-н дараа", "{} in {}", m.title, meetings::format_span(m.start - now)), tr!("{}-д эхэлнэ", "Starts at {}", m.start.format("%H:%M")), Alert::Meeting);
         }
     }
 }
@@ -1065,6 +1101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         prev: RefCell::new(None),
         meeting_alerts: RefCell::new(HashMap::new()),
         toast_gen: Cell::new(0),
+        toast_link: RefCell::new(String::new()),
         every: every.clone(),
         placed: Cell::new(false),
         last_pos: RefCell::new([PhysicalPosition::default(); 5]),
@@ -1221,8 +1258,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     u.toast.on_clicked(|| {
         if let Some(u) = ui() {
             let _ = u.toast.hide();
+            let link = u.toast_link.borrow().clone();
+            if !link.is_empty() {
+                open_crm(&link);
+            }
         }
-        open_crm("/daily");
     });
     u.settings.on_act(|id| {
         if let Some(u) = ui() {
@@ -1247,7 +1287,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = Rc::downgrade(&u);
         slint::Timer::single_shot(Duration::from_secs(3), move || {
             if let Some(u) = weak.upgrade() {
-                toast(&u, tr!("CRM-д шинэ мэдэгдэл", "New CRM message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", 2));
+                toast(&u, tr!("Шинэ мэдэгдэл", "New message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", 2), Alert::Message);
             }
         });
     }
@@ -1264,11 +1304,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.dialog.set_ca_path(path.into());
                     u.dialog.invoke_save();
                 } else if action == "toast2" {
-                    toast_many(&u, vec![("A".into(), "first".into()), ("B".into(), "second".into())]);
+                    toast_many(&u, vec![("A".into(), "first".into(), Alert::Message), ("B".into(), "second".into(), Alert::Goal)]);
                 } else if let Some(n) = action.strip_prefix("tab:").and_then(|n| n.parse::<i32>().ok()) {
                     u.settings.set_tab(n);
                 } else if action == "toast" {
-                    toast(&u, "CRM".into(), "test".into());
+                    toast(&u, tr!("Компаний хурал 10 минутын дараа", "Company meeting in 10 minutes"), tr!("10:00-д эхэлнэ", "Starts at 10:00"), Alert::Meeting);
                 } else {
                     on_menu(&u, &action);
                 }

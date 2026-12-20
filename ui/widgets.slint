@@ -50,21 +50,29 @@ export struct ListRow {
     tip: string,
     link: string,
     key: string,
+    // Not started yet: a hollow dot.
+    hollow: bool,
+    // The right-hand value in bold (counts).
+    strong: bool,
+    // Click to open: the full name and one line of details.
+    full: string,
+    detail: string,
 }
 
 component IconButton inherits Rectangle {
     in property <string> glyph;
+    in property <color> tint: Theme.header-sub;
     callback clicked();
-    width: 26px;
-    height: 26px;
-    border-radius: 6px;
+    width: 28px;
+    height: 28px;
+    border-radius: 5px;
     background: ta.has-hover ? Theme.hover : transparent;
     animate background { duration: 120ms; }
     Text {
         text: root.glyph;
         font-family: "Segoe MDL2 Assets";
         font-size: 11px;
-        color: Theme.header-text;
+        color: root.tint;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -75,18 +83,34 @@ component IconButton inherits Rectangle {
     }
 }
 
+// A thin line that runs under the header while the CRM is being read.
+component LoadingLine inherits Rectangle {
+    height: 2px;
+    clip: true;
+    background: Theme.accent-soft.with-alpha(0.45);
+    Rectangle {
+        width: parent.width * 0.35;
+        x: (mod(animation-tick(), 1200ms) / 1200ms) * (parent.width * 1.35) - self.width;
+        background: Theme.accent;
+    }
+}
+
 component Header inherits Rectangle {
     in property <int> index;
     in property <string> icon;
     in property <string> title;
     in property <string> sub;
+    // Shown in place of `sub` (offline, partly updated).
+    in property <string> alert;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
-    background: Theme.header;
-    height: root.compact ? 42px : 52px;
+    // The shrunk bar's value asks for attention (something is waiting).
+    in property <bool> compact-hot;
+    background: root.live-ok ? Theme.header : #5C6B82;
+    height: root.compact ? 40px : 52px;
 
     drag := TouchArea {
         pointer-event(e) => {
@@ -99,12 +123,12 @@ component Header inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 13px;
+        padding-left: 14px;
         padding-right: 8px;
         spacing: 10px;
 
         Text {
-            text: root.icon;
+            text: root.live-ok ? root.icon : "\u{E7BA}";
             font-family: "Segoe MDL2 Assets";
             font-size: 15px;
             color: Theme.header-text;
@@ -112,22 +136,22 @@ component Header inherits Rectangle {
         }
         if root.compact: HorizontalLayout {
             horizontal-stretch: 1;
-            spacing: 6px;
+            spacing: 8px;
             Text {
                 text: root.compact-title;
-                font-size: 13px;
+                font-size: 13.5px;
                 font-weight: 600;
                 color: Theme.header-text;
                 vertical-alignment: center;
                 overflow: elide;
+                horizontal-stretch: 1;
             }
             Text {
-                text: root.compact-sub;
-                font-size: 12px;
-                color: Theme.header-sub;
+                text: root.live-ok ? root.compact-sub : Lang.t("Холболтгүй", "Offline");
+                font-size: 13px;
+                color: root.compact-hot && root.live-ok ? #FFE2A8 : Theme.header-text.with-alpha(0.88);
                 vertical-alignment: center;
                 overflow: elide;
-                horizontal-stretch: 1;
             }
         }
         if !root.compact: VerticalLayout {
@@ -141,76 +165,56 @@ component Header inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                text: root.sub;
-                font-size: 11px;
-                color: Theme.header-sub;
+                text: root.alert != "" ? root.alert : root.sub;
+                font-size: 12px;
+                color: root.live-ok ? Theme.header-sub : #E6EAF1;
                 overflow: elide;
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 7px;
-                height: 7px;
-                border-radius: 3.5px;
-                background: root.loading ? Theme.accent-soft : root.live-ok ? #3DD68C : #FF6B6B;
             }
         }
         VerticalLayout {
             alignment: center;
             HorizontalLayout {
                 IconButton {
-                    glyph: "\u{E72C}";
-                    opacity: drag.has-hover ? 1.0 : 0.55;
-                    animate opacity { duration: 180ms; }
-                    clicked => { Bridge.refresh(); }
-                }
-                IconButton {
                     glyph: root.compact ? "\u{E70D}" : "\u{E70E}";
-                    opacity: drag.has-hover ? 1.0 : 0.55;
-                    animate opacity { duration: 180ms; }
+                    tint: root.live-ok ? Theme.header-sub : #E6EAF1;
                     clicked => { Bridge.compact(root.index); }
                 }
                 IconButton {
                     glyph: "\u{E712}";
-                    opacity: drag.has-hover ? 1.0 : 0.55;
-                    animate opacity { duration: 180ms; }
+                    tint: root.live-ok ? Theme.header-sub : #E6EAF1;
                     clicked => { Bridge.menu(root.index); }
                 }
             }
         }
     }
+    if root.loading && !root.compact: LoadingLine { y: parent.height - 2px; width: parent.width; }
 }
 
-component StaleBar inherits Rectangle {
+// No data to show: says why, and offers to try again when the CRM could not be reached.
+component MessageBox inherits VerticalLayout {
     in property <string> text;
-    background: Theme.chip;
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        Text {
-            text: root.text;
-            color: Theme.warn;
-            font-size: 11.5px;
-            font-weight: 600;
-            wrap: word-wrap;
+    in property <bool> retry;
+    spacing: 10px;
+    Text { text: root.text; color: root.retry ? Theme.text : Theme.sub; font-size: 12.5px; wrap: word-wrap; }
+    if root.retry: HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            height: 30px;
+            width: retry-label.preferred-width + 28px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: Theme.line.darker(0.15);
+            background: rta.has-hover ? Theme.row-hover : Theme.bg;
+            retry-label := Text { text: Lang.t("Дахин оролдох", "Try again"); font-size: 12.5px; color: Theme.text; }
+            rta := TouchArea { mouse-cursor: pointer; clicked => { Bridge.refresh(); } }
         }
     }
-}
-
-component Message inherits Text {
-    color: Theme.sub;
-    font-size: 12.5px;
-    wrap: word-wrap;
 }
 
 component Link inherits Text {
     in property <string> target;
     color: Theme.accent;
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: 12px;
     TouchArea {
         mouse-cursor: pointer;
         clicked => { Bridge.open(root.target); }
@@ -219,59 +223,78 @@ component Link inherits Text {
 }
 
 component Dot inherits Rectangle {
-    in property <length> size: 9px;
+    in property <length> size: 7px;
+    in property <bool> hollow;
+    in property <color> tint;
     width: self.size;
     height: self.size;
     border-radius: self.size / 2;
+    background: root.hollow ? transparent : root.tint;
+    border-width: root.hollow ? 1.5px : 0px;
+    border-color: Theme.idle.darker(0.1);
 }
 
-component Sep inherits Rectangle {
-    height: 1px;
-    background: Theme.line;
-}
-
-component Section inherits Text {
-    font-size: 10.5px;
-    font-weight: 600;
-    color: Theme.sub;
+// "Хийгдээгүй 5": sentence case, the count in grey.
+component Section inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> count;
+    spacing: 6px;
+    padding-top: 10px;
+    padding-bottom: 2px;
+    Text { text: root.text; font-size: 12px; font-weight: 600; color: Theme.text; }
+    Text { text: root.count; font-size: 12px; color: Theme.sub; horizontal-stretch: 1; }
 }
 
 component Row inherits Rectangle {
     in property <ListRow> data;
-    height: 26px;
-    border-radius: 6px;
-    background: ta.has-hover ? Theme.row-hover : transparent;
+    property <bool> open;
+    property <bool> can-open: root.data.detail != "";
+    min-height: lay.preferred-height;
+    border-radius: 5px;
+    background: root.open ? Theme.row-hover : ta.has-hover && (root.can-open || root.data.link != "" || root.data.key != "") ? Theme.row-hover : transparent;
     animate background { duration: 120ms; }
     ta := TouchArea {
-        mouse-cursor: root.data.link != "" || root.data.key != "" ? pointer : default;
+        mouse-cursor: root.can-open || root.data.link != "" || root.data.key != "" ? pointer : default;
         clicked => {
             if (root.data.key != "") {
                 Bridge.pick(root.data.key);
+            } else if (root.can-open) {
+                root.open = !root.open;
             } else if (root.data.link != "") {
                 Bridge.open(root.data.link);
             }
         }
         pointer-event(e) => { Bridge.right(e); }
     }
-    HorizontalLayout {
-        spacing: 10px;
-        VerticalLayout {
-            alignment: center;
-            Dot { background: root.data.dot; }
+    lay := VerticalLayout {
+        HorizontalLayout {
+            height: 26px;
+            spacing: 10px;
+            VerticalLayout { alignment: center; Dot { tint: root.data.dot; hollow: root.data.hollow; } }
+            Text {
+                text: root.data.name;
+                font-size: 12.5px;
+                color: root.data.name-color;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.data.right;
+                font-size: 12px;
+                font-weight: root.data.strong ? 600 : 400;
+                color: root.data.right-color;
+                vertical-alignment: center;
+            }
         }
-        Text {
-            text: root.data.name;
-            font-size: 12.5px;
-            color: root.data.name-color;
-            overflow: elide;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-        Text {
-            text: root.data.right;
-            font-size: 11.5px;
-            color: root.data.right-color;
-            vertical-alignment: center;
+        if root.open: VerticalLayout {
+            padding-left: 17px;
+            padding-right: 6px;
+            padding-bottom: 8px;
+            spacing: 3px;
+            if root.data.full != "": Text { text: root.data.full; font-size: 12.5px; color: Theme.text; wrap: word-wrap; }
+            Text { text: root.data.detail; font-size: 12px; color: Theme.sub; wrap: word-wrap; }
+            if root.data.link != "": Link { text: Lang.t("CRM-д нээх", "Open in CRM"); target: root.data.link; }
         }
     }
 }
@@ -279,7 +302,9 @@ component Row inherits Rectangle {
 component Bar inherits Rectangle {
     in property <float> frac;
     in property <color> fill: Theme.accent;
-    height: 5px;
+    // Optional: a thin mark across the bar (how much of the month has gone).
+    in property <float> mark: -1;
+    height: 6px;
     border-radius: self.height / 2;
     background: Theme.track;
     Rectangle {
@@ -291,29 +316,13 @@ component Bar inherits Rectangle {
         background: root.fill;
         visible: root.frac > 0;
     }
-}
-
-component Chip inherits Rectangle {
-    in property <string> text;
-    in property <color> tint;
-    border-radius: 9px;
-    background: Theme.chip;
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 9px;
-        padding-top: 2px;
-        padding-bottom: 3px;
-        spacing: 6px;
-        VerticalLayout {
-            alignment: center;
-            Dot { size: 7px; background: root.tint; }
-        }
-        Text {
-            text: root.text;
-            color: root.tint;
-            font-size: 11px;
-            font-weight: 600;
-        }
+    if root.mark >= 0: Rectangle {
+        x: parent.width * clamp(root.mark, 0, 1) - 1px;
+        y: -4px;
+        width: 2px;
+        height: parent.height + 8px;
+        border-radius: 1px;
+        background: Theme.text;
     }
 }
 
@@ -333,8 +342,6 @@ component Card inherits Window {
 
 export component MonthWidget inherits Card {
     title: "CRM: Сарын зорилт";
-    in property <string> head-title: "Сарын зорилт";
-    in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> shown;
@@ -343,22 +350,26 @@ export component MonthWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
+    in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
+    in property <string> head-title: "Сарын зорилт";
+    in property <string> head-sub;
     in property <string> ring-text;
     in property <string> ring-arc;
     in property <string> ring-arc-soft;
-    in property <string> summary;
     in property <float> month-frac;
     in property <float> goal-frac;
-    in property <string> month-pct;
-    in property <string> goal-pct;
+    in property <string> goal-text;
+    in property <string> month-text;
     in property <string> pace-text;
     in property <color> pace-color;
     in property <string> open-title;
+    in property <string> open-count;
     in property <[ListRow]> open-rows;
     in property <string> done-title;
+    in property <string> done-count;
     in property <[ListRow]> done-rows;
     in property <bool> show-done;
     in property <string> done-link;
@@ -368,8 +379,7 @@ export component MonthWidget inherits Card {
         animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 0; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
-        if root.stale != "": StaleBar { text: root.stale; }
+        Header { index: 0; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
             height: root.compact ? 0px : body1.preferred-height;
@@ -378,90 +388,45 @@ export component MonthWidget inherits Card {
             body1 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
-            padding-left: 14px;
-            padding-right: 14px;
-            padding-top: 12px;
-            padding-bottom: 14px;
-            spacing: 4px;
-
-            if root.message != "": Message { text: root.message; }
-            if root.message == "": HorizontalLayout {
-                spacing: 16px;
-                Rectangle {
-                    width: 80px;
-                    height: 80px;
-                    Path {
-                        width: 80px;
-                        height: 80px;
-                        viewbox-width: 80;
-                        viewbox-height: 80;
-                        commands: "M 40 4.5 A 35.5 35.5 0 1 1 39.99 4.5";
-                        stroke: Theme.track;
-                        stroke-width: 9px;
-                    }
-                    if root.ring-arc-soft != "": Path {
-                        width: 80px;
-                        height: 80px;
-                        viewbox-width: 80;
-                        viewbox-height: 80;
-                        commands: root.ring-arc-soft;
-                        stroke: Theme.accent-soft;
-                        stroke-width: 9px;
-                    }
-                    if root.ring-arc != "": Path {
-                        width: 80px;
-                        height: 80px;
-                        viewbox-width: 80;
-                        viewbox-height: 80;
-                        commands: root.ring-arc;
-                        stroke: Theme.accent;
-                        stroke-width: 9px;
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 14px;
+                spacing: 4px;
+                opacity: root.live-ok || root.message != "" ? 1 : 0.75;
+                if root.message != "": MessageBox { text: root.message; retry: !root.live-ok && root.stale == ""; }
+                if root.message == "": HorizontalLayout {
+                    spacing: 16px;
+                    Rectangle {
+                        width: 64px;
+                        height: 64px;
+                        Path { width: 64px; height: 64px; viewbox-width: 80; viewbox-height: 80; commands: "M 40 4.5 A 35.5 35.5 0 1 1 39.99 4.5"; stroke: Theme.track; stroke-width: 7px; }
+                        if root.ring-arc-soft != "": Path { width: 64px; height: 64px; viewbox-width: 80; viewbox-height: 80; commands: root.ring-arc-soft; stroke: Theme.accent-soft; stroke-width: 7px; }
+                        if root.ring-arc != "": Path { width: 64px; height: 64px; viewbox-width: 80; viewbox-height: 80; commands: root.ring-arc; stroke: Theme.accent; stroke-width: 7px; }
+                        Text { text: root.ring-text; font-size: 16px; font-weight: 600; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     VerticalLayout {
                         alignment: center;
-                        Text { text: root.ring-text; font-size: 21px; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
-                        Text { text: Lang.t("дууссан", "done"); font-size: 10.5px; color: Theme.sub; horizontal-alignment: center; }
+                        spacing: 6px;
+                        HorizontalLayout {
+                            Text { text: root.goal-text; font-size: 12.5px; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: root.pace-text; font-size: 12px; color: root.pace-color; }
+                        }
+                        Bar { frac: root.goal-frac; mark: root.month-frac; }
+                        Text { text: root.month-text; font-size: 12px; color: Theme.sub; }
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 3px;
-                    Text { text: root.summary; font-size: 12px; color: Theme.text; wrap: word-wrap; }
-                    HorizontalLayout {
-                        padding-top: 5px;
-                        Text { text: Lang.t("Сарын явц", "Month gone"); font-size: 11px; color: Theme.sub; horizontal-stretch: 1; }
-                        Text { text: root.month-pct; font-size: 11px; font-weight: 600; color: Theme.sub; }
+                if root.message == "": VerticalLayout {
+                    spacing: 0px;
+                    Section { text: root.open-title; count: root.open-count; }
+                    for r in root.open-rows: Row { data: r; }
+                    if root.show-done && root.done-rows.length > 0: VerticalLayout {
+                        Section { text: root.done-title; count: root.done-count; }
+                        for r in root.done-rows: Row { data: r; }
                     }
-                    Bar { frac: root.month-frac; fill: Theme.idle; }
-                    HorizontalLayout {
-                        padding-top: 5px;
-                        Text { text: Lang.t("Зорилтын биелэлт", "Goals done"); font-size: 11px; color: Theme.sub; horizontal-stretch: 1; }
-                        Text { text: root.goal-pct; font-size: 11px; font-weight: 600; color: Theme.sub; }
-                    }
-                    Bar { frac: root.goal-frac; }
-                    HorizontalLayout {
-                        padding-top: 6px;
-                        alignment: start;
-                        Chip { text: root.pace-text; tint: root.pace-color; }
-                    }
+                    if root.done-link != "": HorizontalLayout { padding-top: 8px; Link { text: root.done-link; target: "toggle-done"; } }
                 }
             }
-            if root.message == "": VerticalLayout {
-                padding-top: 8px;
-                spacing: 2px;
-                Sep {}
-                Section { text: root.open-title; }
-                for r in root.open-rows: Row { data: r; }
-                if root.show-done && root.done-rows.length > 0: VerticalLayout {
-                    spacing: 2px;
-                    padding-top: 6px;
-                    Sep {}
-                    Section { text: root.done-title; }
-                    for r in root.done-rows: Row { data: r; }
-                }
-                if root.done-link != "": Link { text: root.done-link; target: "toggle-done"; }
-            }
-        }
         }
     }
     }
@@ -469,7 +434,6 @@ export component MonthWidget inherits Card {
 
 export component TodayWidget inherits Card {
     title: "CRM: Өнөөдөр";
-    in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> shown;
@@ -478,13 +442,14 @@ export component TodayWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
+    in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
+    in property <string> head-sub;
     in property <string> actual;
     in property <string> of-planned;
-    in property <string> chip-text;
-    in property <color> chip-color;
+    in property <string> done-text;
     in property <float> frac;
     in property <color> bar-color;
     in property <[ListRow]> rows;
@@ -494,8 +459,7 @@ export component TodayWidget inherits Card {
         animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 1; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E706}"; title: Lang.t("Өнөөдөр", "Today"); sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
-        if root.stale != "": StaleBar { text: root.stale; }
+        Header { index: 1; icon: "\u{E706}"; title: Lang.t("Өнөөдөр", "Today"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
             height: root.compact ? 0px : body2.preferred-height;
@@ -504,33 +468,27 @@ export component TodayWidget inherits Card {
             body2 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
-            padding-left: 14px;
-            padding-right: 14px;
-            padding-top: 12px;
-            padding-bottom: 14px;
-            spacing: 4px;
-            if root.message != "": Message { text: root.message; }
-            if root.message == "": VerticalLayout {
-                spacing: 6px;
-                HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 14px;
+                spacing: 4px;
+                opacity: root.live-ok || root.message != "" ? 1 : 0.75;
+                if root.message != "": MessageBox { text: root.message; retry: !root.live-ok && root.stale == ""; }
+                if root.message == "": VerticalLayout {
                     spacing: 6px;
-                    Text { text: root.actual; font-size: 22px; font-weight: 700; color: Theme.text; }
-                    VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 1;
-                        Text { text: root.of-planned; font-size: 12px; color: Theme.sub; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text { text: root.actual; font-size: 20px; font-weight: 600; color: Theme.text; vertical-alignment: bottom; }
+                        Text { text: root.of-planned; font-size: 12.5px; color: Theme.sub; vertical-alignment: bottom; horizontal-stretch: 1; }
+                        Text { text: root.done-text; font-size: 12px; color: Theme.sub; vertical-alignment: bottom; }
                     }
-                    VerticalLayout {
-                        alignment: center;
-                        Chip { text: root.chip-text; tint: root.chip-color; }
-                    }
+                    Bar { frac: root.frac; fill: root.bar-color; }
+                    Rectangle { height: 2px; }
+                    for r in root.rows: Row { data: r; }
                 }
-                Bar { height: 6px; frac: root.frac; fill: root.bar-color; }
-                Sep {}
-                for r in root.rows: Row { data: r; }
+                HorizontalLayout { padding-top: 6px; Link { text: Lang.t("Өдрийн хуудсыг нээх", "Open the daily page"); target: "/daily"; } }
             }
-            Link { text: Lang.t("Өдрийн хуудсыг нээх", "Open the daily page"); target: "/daily"; }
-        }
         }
     }
     }
@@ -546,7 +504,6 @@ export struct DayCol {
 
 export component WeekWidget inherits Card {
     title: "CRM: Энэ долоо хоног";
-    in property <string> head-sub;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> shown;
@@ -555,9 +512,11 @@ export component WeekWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
+    in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
+    in property <string> head-sub;
     in property <string> chip-text;
     in property <color> chip-color;
     in property <string> hint;
@@ -570,8 +529,7 @@ export component WeekWidget inherits Card {
         animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 2; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E787}"; title: Lang.t("Энэ долоо хоног", "This week"); sub: root.head-sub; live-ok: root.live-ok; loading: root.loading; }
-        if root.stale != "": StaleBar { text: root.stale; }
+        Header { index: 2; icon: "\u{E787}"; title: Lang.t("Энэ долоо хоног", "This week"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
             height: root.compact ? 0px : body3.preferred-height;
@@ -580,66 +538,54 @@ export component WeekWidget inherits Card {
             body3 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
-            padding-left: 14px;
-            padding-right: 14px;
-            padding-top: 12px;
-            padding-bottom: 14px;
-            spacing: 12px;
-            if root.message != "": Message { text: root.message; }
-            if root.message == "": HorizontalLayout {
-                spacing: 8px;
-                Chip { text: root.chip-text; tint: root.chip-color; }
-                Text { text: root.hint; font-size: 11.5px; color: Theme.sub; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-            }
-            if root.message == "": HorizontalLayout {
-                for d in root.days: VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Rectangle {
-                        height: 64px;
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { Bridge.open("/plan"); }
-                            pointer-event(e) => { Bridge.right(e); }
-                        }
-                        HorizontalLayout {
-                            alignment: center;
-                            spacing: 2px;
-                            VerticalLayout {
-                                alignment: end;
-                                Rectangle {
-                                    width: 10px;
-                                    height: d.planned <= 0 ? 0px : max(3px, min(64px, 64px * d.planned / 8));
-                                    border-radius: 3px;
-                                    background: Theme.accent-soft;
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: end;
-                                Rectangle {
-                                    width: 10px;
-                                    height: d.logged <= 0 ? 0px : max(3px, min(64px, 64px * d.logged / 8));
-                                    border-radius: 3px;
-                                    background: Theme.accent;
-                                }
-                            }
-                        }
-                    }
-                    Text { text: d.dow; font-size: 11.5px; color: d.today ? Theme.accent : Theme.sub; font-weight: d.today ? 700 : 400; horizontal-alignment: center; }
-                    Text { text: d.label; font-size: 10.5px; color: Theme.sub; horizontal-alignment: center; }
-                }
-            }
-            if root.message == "": HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 14px;
                 spacing: 6px;
-                alignment: start;
-                VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Theme.accent-soft; } }
-                Text { text: root.planned-text; font-size: 11.5px; color: Theme.sub; }
-                Rectangle { width: 10px; }
-                VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Theme.accent; } }
-                Text { text: root.logged-text; font-size: 11.5px; color: Theme.sub; }
+                opacity: root.live-ok || root.message != "" ? 1 : 0.75;
+                if root.message != "": MessageBox { text: root.message; retry: !root.live-ok && root.stale == ""; }
+                if root.message == "": HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout { alignment: center; Dot { tint: root.chip-color; } }
+                    Text { text: root.chip-text + ","; font-size: 12.5px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                    Text { text: root.hint; font-size: 12.5px; color: Theme.sub; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                }
+                if root.message == "": HorizontalLayout {
+                    padding-top: 6px;
+                    for d in root.days: VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Rectangle {
+                            height: 56px;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Bridge.open("/plan"); }
+                                pointer-event(e) => { Bridge.right(e); }
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 3px;
+                                VerticalLayout { alignment: end; Rectangle { width: 9px; height: d.planned <= 0 ? 0px : max(3px, min(56px, 56px * d.planned / 8)); border-radius: 2px; background: Theme.accent-soft; } }
+                                VerticalLayout { alignment: end; Rectangle { width: 9px; height: d.logged <= 0 ? 0px : max(3px, min(56px, 56px * d.logged / 8)); border-radius: 2px; background: Theme.accent; } }
+                            }
+                        }
+                        Text { text: d.dow; font-size: 12px; color: d.today ? Theme.accent : Theme.text; font-weight: d.today ? 600 : 400; horizontal-alignment: center; }
+                        Text { text: d.label; font-size: 11px; color: Theme.sub; horizontal-alignment: center; }
+                    }
+                }
+                if root.message == "": HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 6px;
+                    alignment: start;
+                    VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Theme.accent-soft; } }
+                    Text { text: root.planned-text; font-size: 12px; color: Theme.sub; }
+                    Rectangle { width: 10px; }
+                    VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Theme.accent; } }
+                    Text { text: root.logged-text; font-size: 12px; color: Theme.sub; }
+                }
+                HorizontalLayout { padding-top: 6px; Link { text: Lang.t("Төлөвлөгөөний хуудсыг нээх", "Open the plan page"); target: "/plan"; } }
             }
-            Link { text: Lang.t("Төлөвлөгөөний хуудсыг нээх", "Open the plan page"); target: "/plan"; }
-        }
         }
     }
     }
@@ -655,6 +601,7 @@ export component NextWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
+    in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
@@ -670,8 +617,7 @@ export component NextWidget inherits Card {
         animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 3; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E823}"; title: Lang.t("Удахгүй", "Up next"); sub: Lang.t("Хурал", "Meetings"); live-ok: root.live-ok; loading: root.loading; }
-        if root.stale != "": StaleBar { text: root.stale; }
+        Header { index: 3; icon: "\u{E823}"; title: Lang.t("Удахгүй", "Up next"); sub: root.countdown-sub != "" ? root.countdown-sub : Lang.t("Хурал", "Meetings"); compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
             height: root.compact ? 0px : body4.preferred-height;
@@ -680,61 +626,25 @@ export component NextWidget inherits Card {
             body4 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
-            padding-left: 14px;
-            padding-right: 14px;
-            padding-top: 12px;
-            padding-bottom: 14px;
-            if root.message != "": Message { text: root.message; }
-            if root.message == "": VerticalLayout {
-                Text { text: root.meeting-title; font-size: 16px; font-weight: 600; color: Theme.text; overflow: elide; }
-                Text { text: root.when-text; font-size: 12px; color: Theme.sub; }
-                HorizontalLayout {
-                    padding-top: 10px;
-                    spacing: 10px;
-                    alignment: start;
-                    Text { text: root.countdown; font-size: 24px; font-weight: 700; color: root.countdown-color; }
-                    VerticalLayout {
-                        alignment: center;
-                        padding-top: 4px;
-                        Text { text: root.countdown-sub; font-size: 11.5px; color: Theme.sub; }
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 14px;
+                spacing: 4px;
+                opacity: root.live-ok || root.message != "" ? 1 : 0.75;
+                if root.message != "": MessageBox { text: root.message; retry: !root.live-ok && root.stale == ""; }
+                if root.message == "": VerticalLayout {
+                    Text { text: root.countdown; font-size: 26px; font-weight: 600; color: root.countdown-color; overflow: elide; }
+                    Text { text: root.meeting-title; font-size: 13.5px; color: Theme.text; overflow: elide; }
+                    Text { text: root.when-text; font-size: 12px; color: Theme.sub; overflow: elide; }
+                    if root.later.length > 0: VerticalLayout {
+                        Section { text: Lang.t("Дараа нь", "Later"); }
+                        for r in root.later: Row { data: r; }
                     }
-                }
-                if root.later.length > 0: VerticalLayout {
-                    padding-top: 12px;
-                    spacing: 2px;
-                    Sep {}
-                    Section { text: Lang.t("ДАРАА НЬ", "LATER"); }
-                    for r in root.later: Row { data: r; }
                 }
             }
         }
-        }
     }
-    }
-}
-
-component Tile inherits Rectangle {
-    in property <string> num;
-    in property <string> label;
-    in property <color> num-color: Theme.text;
-    in property <string> link;
-    border-radius: 10px;
-    background: Theme.chip;
-    horizontal-stretch: 1;
-    TouchArea {
-        mouse-cursor: root.link != "" ? pointer : default;
-        clicked => {
-            if (root.link != "") { Bridge.open(root.link); }
-        }
-        pointer-event(e) => { Bridge.right(e); }
-    }
-    VerticalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-top: 9px;
-        padding-bottom: 10px;
-        Text { text: root.num; font-size: 22px; font-weight: 700; color: root.num-color; }
-        Text { text: root.label; font-size: 11px; color: Theme.sub; overflow: elide; }
     }
 }
 
@@ -748,17 +658,13 @@ export component PulseWidget inherits Card {
     in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
+    in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
-    in property <string> inbox;
-    in property <string> unread;
-    in property <string> overdue;
-    in property <string> logs;
-    in property <color> inbox-color;
-    in property <color> unread-color;
-    in property <color> overdue-color;
-    in property <color> logs-color;
+    in property <string> head-sub;
+    in property <bool> all-clear;
+    in property <[ListRow]> items;
     in property <string> warning;
     in property <[ListRow]> notes;
 
@@ -767,8 +673,7 @@ export component PulseWidget inherits Card {
         animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 4; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; icon: "\u{E715}"; title: Lang.t("Мэдэгдэл ба лог", "Inbox & log"); sub: Lang.t("Таныг хүлээж буй", "Waiting on you"); live-ok: root.live-ok; loading: root.loading; }
-        if root.stale != "": StaleBar { text: root.stale; }
+        Header { index: 4; icon: "\u{E715}"; title: Lang.t("Мэдэгдэл ба лог", "Inbox & log"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
             height: root.compact ? 0px : body5.preferred-height;
@@ -777,31 +682,28 @@ export component PulseWidget inherits Card {
             body5 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
-            padding-left: 14px;
-            padding-right: 14px;
-            padding-top: 12px;
-            padding-bottom: 14px;
-            spacing: 6px;
-            if root.message != "": Message { text: root.message; }
-            if root.message == "": HorizontalLayout {
-                spacing: 6px;
-                Tile { num: root.inbox; label: Lang.t("Шийдвэр хүлээж буй", "Need your decision"); num-color: root.inbox-color; link: "/notifications"; }
-                Tile { num: root.unread; label: Lang.t("Уншаагүй мэдэгдэл", "Unread messages"); num-color: root.unread-color; link: "/notifications"; }
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 14px;
+                spacing: 4px;
+                opacity: root.live-ok || root.message != "" ? 1 : 0.75;
+                if root.message != "": MessageBox { text: root.message; retry: !root.live-ok && root.stale == ""; }
+                if root.message == "" && root.all-clear: HorizontalLayout {
+                    height: 26px;
+                    spacing: 10px;
+                    Text { text: "\u{E73E}"; font-family: "Segoe MDL2 Assets"; font-size: 12px; color: Theme.good; vertical-alignment: center; }
+                    Text { text: Lang.t("Шийдвэр, мэдэгдэл, хоцорсон ажил алга", "No decisions, messages or overdue work"); font-size: 12.5px; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                }
+                if root.message == "": VerticalLayout {
+                    for r in root.items: Row { data: r; }
+                }
+                if root.message == "" && root.warning != "": Text { text: root.warning; font-size: 12px; color: Theme.warn; wrap: word-wrap; }
+                if root.message == "" && root.notes.length > 0: VerticalLayout {
+                    Section { text: Lang.t("Сүүлийн мэдэгдэл", "Latest messages"); }
+                    for r in root.notes: Row { data: r; }
+                }
             }
-            if root.message == "": HorizontalLayout {
-                spacing: 6px;
-                Tile { num: root.overdue; label: Lang.t("Хугацаа хэтэрсэн", "Overdue"); num-color: root.overdue-color; link: "/items?mine=1&overdue=1"; }
-                Tile { num: root.logs; label: Lang.t("7 хоногийн лог", "Dev logs this week"); num-color: root.logs-color; link: "/devlog"; }
-            }
-            if root.message == "" && root.warning != "": Text { text: root.warning; font-size: 11.5px; color: Theme.warn; wrap: word-wrap; }
-            if root.message == "" && root.notes.length > 0: VerticalLayout {
-                padding-top: 6px;
-                spacing: 2px;
-                Sep {}
-                Section { text: Lang.t("СҮҮЛИЙН МЭДЭГДЛҮҮД", "LATEST MESSAGES"); }
-                for r in root.notes: Row { data: r; }
-            }
-        }
         }
     }
     }
@@ -940,12 +842,15 @@ export component Toast inherits Window {
     title: "CRM: alert";
     no-frame: true;
     always-on-top: true;
-    width: 320px;
+    width: 360px;
     background: Theme.bg;
     default-font-family: "Segoe UI";
     in property <string> head;
     in property <bool> shown;
     in property <string> body;
+    in property <string> when;
+    in property <string> action;
+    in property <color> dot: Theme.accent;
     callback clicked();
     callback dismiss();
     min-height: lay.preferred-height;
@@ -955,21 +860,46 @@ export component Toast inherits Window {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
     lay := VerticalLayout {
-        Rectangle { height: 4px; background: Theme.header; }
+        padding-left: 16px;
+        padding-right: 10px;
+        padding-top: 10px;
+        padding-bottom: 14px;
+        spacing: 8px;
         HorizontalLayout {
-            padding: 14px;
-            spacing: 10px;
-            VerticalLayout {
-                spacing: 3px;
-                horizontal-stretch: 1;
-                Text { text: root.head; font-size: 13px; font-weight: 600; color: Theme.text; wrap: word-wrap; }
-                Text { text: root.body; font-size: 12px; color: Theme.sub; wrap: word-wrap; }
+            spacing: 8px;
+            Image { source: @image-url("../assets/icon-64.png"); width: 14px; height: 14px; y: 6px; }
+            Text { text: Lang.t("CRM виджет", "CRM widgets"); font-size: 12px; color: Theme.sub; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: root.when; font-size: 12px; color: Theme.sub; vertical-alignment: center; }
+            Rectangle {
+                width: 26px; height: 26px; border-radius: 5px;
+                background: xta.has-hover ? Theme.row-hover : transparent;
+                Text { text: "\u{E711}"; font-family: "Segoe MDL2 Assets"; font-size: 10px; color: Theme.sub; }
+                xta := TouchArea { clicked => { root.dismiss(); } }
             }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            padding-right: 6px;
+            VerticalLayout { alignment: start; padding-top: 6px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.dot; } }
             VerticalLayout {
-                alignment: start;
-                Text { text: "\u{E711}"; font-family: "Segoe MDL2 Assets"; font-size: 11px; color: Theme.sub;
-                    TouchArea { clicked => { root.dismiss(); } }
-                }
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text { text: root.head; font-size: 14px; font-weight: 600; color: Theme.text; wrap: word-wrap; }
+                Text { text: root.body; font-size: 12.5px; color: Theme.sub; wrap: word-wrap; }
+            }
+        }
+        if root.action != "": HorizontalLayout {
+            alignment: end;
+            padding-right: 6px;
+            Rectangle {
+                height: 30px;
+                width: act-label.preferred-width + 28px;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: Theme.line.darker(0.15);
+                background: ata.has-hover ? Theme.row-hover : Theme.bg;
+                act-label := Text { text: root.action; font-size: 12.5px; color: Theme.text; }
+                ata := TouchArea { clicked => { root.clicked(); } }
             }
         }
     }

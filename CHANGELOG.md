@@ -2,6 +2,24 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.3.0 (2026-12-20)
+
+**Хамт олонд:**
+- Виджетүүдийн харагдах байдал цэвэрхэн болсон: том үсгийн гарчиг, «·»-ээр холбосон мөр, товруу тэмдэг арилсан.
+- «Сарын зорилт»: зорилтын биелэлт ба сарын явцыг нэг зурваст харуулна. Зорилт дээр дарахад бүтэн нэр, хугацаа нь нээгдэнэ.
+- «Мэдэгдэл ба лог»: юу ч хүлээгдээгүй бол нэг мөр, ирсэн зүйлсийг тоотой нь жагсаана.
+- Жижигрүүлсэн виджет нэг мөрөнд гарчиг ба гол тоогоо харуулна.
+- Холболт тасарвал гарчиг саарал болж, хэдэн цагийн мэдээлэл болохыг хэлнэ. Мэдээлэл огт байхгүй бол «Дахин оролдох» товч гарна.
+- Мэдэгдэл Windows-ийн мэдэгдэл шиг болсон, товч нь зөв хуудсыг нээнэ.
+
+**Repo:**
+- Widget restyle: header with two quiet buttons (shrink, menu; refresh moved to the menu), no status dot; sentence-case sections with grey counts; plain status text instead of chips.
+- Month: one goal bar with a month-gone mark; rows open in place (full name, system, due, status, Open in CRM via /items?item=).
+- Inbox & log: all-clear line or rows for non-zero counts; Today and log rows use hollow dots for not started.
+- Shrunk bar: title plus key value (highlighted when something waits).
+- Offline: grey header and offline text, faded body; no data: reason plus Try again. Thin loading line under the header.
+- Alerts: Windows-style toast (app line with time, dot, title, body, one action) with a page per kind; goal alerts name the goal; rounded corners.
+
 ## 0.2.0 (2026-12-19)
 
 **Хамт олонд:**

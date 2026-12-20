@@ -99,7 +99,7 @@ pub fn view(meetings: &[Meeting]) -> Option<View> {
     let now = Local::now().naive_local();
     let upcoming: Vec<&Meeting> = meetings.iter().filter(|m| m.end > now).collect();
     let m = upcoming.first()?;
-    let when = format!("{} – {} · {}", format_when(m.start, now), m.end.format("%H:%M"), format_hours(m.hours));
+    let when = format!("{} – {}, {}", format_when(m.start, now), m.end.format("%H:%M"), format_hours(m.hours));
     let (countdown, sub, color);
     if m.start <= now {
         countdown = crate::tr!("Одоо", "Now");
