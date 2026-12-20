@@ -262,7 +262,7 @@ fn render(u: &Ui) {
         views::today(&w.today, &s.data);
         views::week(&w.week, &s.data, s.emp_id.as_deref());
         views::next(&w.next, &s.data, s.emp_id.as_deref());
-        views::pulse(&w.pulse, &s.data);
+        views::pulse(&w.pulse, &s.data, u.prefs.borrow().log_reminder);
 
         if let Some(t) = u.tray.borrow_mut().as_mut() {
             let items: Vec<&serde_json::Value> = s.data.get("items").and_then(|v| v["items"].as_array()).map(|a| a.iter().collect()).unwrap_or_default();
@@ -471,17 +471,18 @@ fn check_alerts(u: &Ui) {
     let prev = u.prev.borrow().clone();
     if let Some(p) = prev {
         let mut list = Vec::new();
-        if !now.plan.is_empty() && now.plan != p.plan && !p.plan.is_empty() {
+        let pr = u.prefs.borrow().clone();
+        if pr.alert_plan && !now.plan.is_empty() && now.plan != p.plan && !p.plan.is_empty() {
             let (label, hint, _) = views::plan_status(&now.plan);
             list.push((tr!("7 хоногийн төлөвлөгөө: {}", "Week plan: {}", label), hint, Alert::Plan));
         }
-        if now.unread > p.unread {
+        if pr.alert_messages && now.unread > p.unread {
             list.push((tr!("Шинэ мэдэгдэл", "New message"), tr!("Уншаагүй {} мэдэгдэл байна.", "You have {} unread message(s).", now.unread), Alert::Message));
         }
-        if now.inbox > p.inbox {
+        if pr.alert_messages && now.inbox > p.inbox {
             list.push((tr!("Шийдвэр хүлээж байна", "Waiting for your decision"), tr!("{} зүйл таны шийдвэр хүлээж байна.", "{} item(s) need your decision.", now.inbox), Alert::Message));
         }
-        for (id, (st, name)) in &now.items {
+        for (id, (st, name)) in now.items.iter().filter(|_| pr.alert_goals) {
             if let Some((old, _)) = p.items.get(id) {
                 if old != st {
                     list.push((name.clone(), tr!("Төлөв: {}", "Status is now: {}", st), Alert::Goal));
@@ -504,7 +505,8 @@ fn check_meetings(u: &Ui) {
     for m in ms {
         let mins = (m.start - now).num_minutes();
         let key = format!("{}{}", m.title, m.start);
-        if mins >= 0 && mins <= 10 && u.meeting_alerts.borrow_mut().insert(key, m.start).is_none() {
+        let (on, before) = { let p = u.prefs.borrow(); (p.alert_meetings, p.meeting_min) };
+        if on && mins >= 0 && mins <= before && u.meeting_alerts.borrow_mut().insert(key, m.start).is_none() {
             toast(u, tr!("{} {}-н дараа", "{} in {}", m.title, meetings::format_span(m.start - now)), tr!("{}-д эхэлнэ", "Starts at {}", m.start.format("%H:%M")), Alert::Meeting);
         }
     }
@@ -619,7 +621,12 @@ fn visible(u: &Ui, i: usize) -> bool {
 fn arrange(u: &Ui, all: bool) {
     let wa = win::work_area();
     let gap = (8.0 * u.w.window(0).scale_factor()).round() as i32;
-    let (mut x, mut y, mut col_w) = (wa.right - gap, wa.top + gap, 0);
+    let corner = u.prefs.borrow().corner.clone();
+    let (left, bottom) = (corner.ends_with("left"), corner.starts_with("bottom"));
+    // Columns grow away from the chosen corner; each column fills top-down (or bottom-up).
+    let (mut x, mut col_w) = (if left { wa.left + gap } else { wa.right - gap }, 0);
+    let start_y = if bottom { wa.bottom - gap } else { wa.top + gap };
+    let mut y = start_y;
     for i in 0..5 {
         if !visible(u, i) {
             continue;
@@ -628,13 +635,14 @@ fn arrange(u: &Ui, all: bool) {
         let saved = u.prefs.borrow().get(i);
         let size = win.size();
         let (cw, ch) = (size.width as i32, size.height as i32);
-        if y + ch > wa.bottom - gap && y > wa.top + gap {
-            x -= col_w + gap;
-            y = wa.top + gap;
+        let full = if bottom { y - ch < wa.top + gap } else { y + ch > wa.bottom - gap };
+        if full && y != start_y {
+            x = if left { x + col_w + gap } else { x - col_w - gap };
+            y = start_y;
             col_w = 0;
         }
-        let pos = PhysicalPosition::new(x - cw, y);
-        y += ch + gap;
+        let pos = PhysicalPosition::new(if left { x } else { x - cw }, if bottom { y - ch } else { y });
+        y = if bottom { y - ch - gap } else { y + ch + gap };
         col_w = col_w.max(cw);
         if !all && saved.x.is_some() && on_screen(saved.x.unwrap(), saved.y.unwrap_or(0)) {
             continue;
@@ -830,6 +838,21 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
         "open" => open_crm("/daily"),
         "key" => show_key_dialog(u),
         "rename" => open_names(u),
+        "alert:messages" | "alert:plan" | "alert:goals" | "alert:meetings" | "logrem" => {
+            {
+                let mut p = u.prefs.borrow_mut();
+                let v = match id {
+                    "alert:messages" => &mut p.alert_messages,
+                    "alert:plan" => &mut p.alert_plan,
+                    "alert:goals" => &mut p.alert_goals,
+                    "alert:meetings" => &mut p.alert_meetings,
+                    _ => &mut p.log_reminder,
+                };
+                *v = !*v;
+            }
+            u.dirty.set(true);
+            render(u);
+        }
         "alerts" => {
             let v = !u.prefs.borrow().alerts;
             u.prefs.borrow_mut().alerts = v;
@@ -869,6 +892,13 @@ fn on_menu(u: &Rc<Ui>, id: &str) {
                 u.prefs.borrow_mut().layer = l.to_string();
                 apply_window_prefs(u);
                 u.dirty.set(true);
+            } else if let Some(m) = id.strip_prefix("remind:").and_then(|s| s.parse::<i64>().ok()) {
+                u.prefs.borrow_mut().meeting_min = m;
+                u.dirty.set(true);
+            } else if let Some(c) = id.strip_prefix("corner:") {
+                u.prefs.borrow_mut().corner = c.to_string();
+                u.prefs.borrow_mut().manual = false;
+                arrange(u, true);
             } else if let Some(m) = id.strip_prefix("every:").and_then(|s| s.parse::<u64>().ok()) {
                 u.prefs.borrow_mut().refresh_min = m;
                 u.every.store(m, Ordering::Relaxed);
@@ -904,6 +934,8 @@ const PICK_OPACITY: [&str; 3] = ["100", "90", "75"];
 const PICK_LAYER: [&str; 3] = ["desktop", "normal", "top"];
 const PICK_EVERY: [&str; 4] = ["2", "5", "10", "15"];
 const PICK_LANG: [&str; 2] = ["mn", "en"];
+const PICK_REMIND: [&str; 3] = ["5", "10", "15"];
+const PICK_CORNER: [&str; 4] = ["top-right", "top-left", "bottom-right", "bottom-left"];
 
 /// A dropdown choice in the settings window, as the same action id the menus use.
 fn settings_pick(kind: &str, index: i32) -> Option<String> {
@@ -913,6 +945,8 @@ fn settings_pick(kind: &str, index: i32) -> Option<String> {
         "layer" => &PICK_LAYER,
         "every" => &PICK_EVERY,
         "lang" => &PICK_LANG,
+        "remind" => &PICK_REMIND,
+        "corner" => &PICK_CORNER,
         _ => return None,
     };
     list.get(usize::try_from(index).ok()?).map(|v| format!("{kind}:{v}"))
@@ -947,6 +981,13 @@ fn sync_settings(u: &Ui) {
     s.set_layer_index(pos(&PICK_LAYER, &p.layer));
     s.set_every_index(pos(&PICK_EVERY, &p.refresh_min.to_string()));
     s.set_lang_index(pos(&PICK_LANG, &p.lang));
+    s.set_remind_index(pos(&PICK_REMIND, &p.meeting_min.to_string()));
+    s.set_corner_index(pos(&PICK_CORNER, &p.corner));
+    s.set_alert_messages(p.alert_messages);
+    s.set_alert_plan(p.alert_plan);
+    s.set_alert_goals(p.alert_goals);
+    s.set_alert_meetings(p.alert_meetings);
+    s.set_log_reminder(p.log_reminder);
     let names = tray::names();
     s.set_widgets(slint::ModelRc::new(slint::VecModel::from((0..5).map(|i| WidgetOn { name: names[i].clone().into(), on: !p.get(i).hidden }).collect::<Vec<_>>())));
     s.set_locked(p.locked);

@@ -394,7 +394,7 @@ pub fn next(ui: &NextWidget, data: &Data, emp_id: Option<&str>) {
     }
 }
 
-pub fn pulse(ui: &PulseWidget, data: &Data) {
+pub fn pulse(ui: &PulseWidget, data: &Data, log_reminder: bool) {
     if data.get("inbox").is_none() && data.get("notes").is_none() && data.get("logweek").is_none() {
         return;
     }
@@ -432,7 +432,7 @@ pub fn pulse(ui: &PulseWidget, data: &Data) {
     ui.set_items(model(items));
     let now = Local::now();
     let work = now.weekday().num_days_from_monday() < 5;
-    ui.set_warning(if work && log_t == 0 && now.hour() >= 14 { crate::tr!("Өнөөдөр лог бичээгүй байна", "No dev log today yet") } else { String::new() }.into());
+    ui.set_warning(if log_reminder && work && log_t == 0 && now.hour() >= 14 { crate::tr!("Өнөөдөр лог бичээгүй байна", "No dev log today yet") } else { String::new() }.into());
     let notes: Vec<ListRow> = data
         .get("notes")
         .and_then(|n| n["notifications"].as_array())

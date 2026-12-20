@@ -29,11 +29,23 @@ pub struct Prefs {
     pub size: u8,
     pub ca_path: Option<String>,
     pub widgets: BTreeMap<String, WidgetPrefs>,
+    /// Which alerts to show (all need `alerts` on).
+    pub alert_messages: bool,
+    pub alert_plan: bool,
+    pub alert_goals: bool,
+    pub alert_meetings: bool,
+    /// Minutes before a meeting to remind.
+    pub meeting_min: i64,
+    /// "No dev log today" in Inbox & log.
+    pub log_reminder: bool,
+    /// Where Arrange lines the widgets up: top-right, top-left, bottom-right, bottom-left.
+    pub corner: String,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { show_done: false, refresh_min: 5, locked: false, manual: false, lang: "mn".into(), theme: "Ocean".into(), opacity: 100, layer: "desktop".into(), alerts: true, size: 100, ca_path: None, widgets: BTreeMap::new() }
+        Prefs { show_done: false, refresh_min: 5, locked: false, manual: false, lang: "mn".into(), theme: "Ocean".into(), opacity: 100, layer: "desktop".into(), alerts: true, size: 100, ca_path: None, widgets: BTreeMap::new(),
+            alert_messages: true, alert_plan: true, alert_goals: true, alert_meetings: true, meeting_min: 10, log_reminder: true, corner: "top-right".into() }
     }
 }
 

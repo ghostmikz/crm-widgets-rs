@@ -1061,6 +1061,13 @@ export component SettingsWindow inherits Window {
     in-out property <int> layer-index;
     in-out property <int> every-index;
     in-out property <int> lang-index;
+    in-out property <int> remind-index;
+    in-out property <int> corner-index;
+    in property <bool> alert-messages;
+    in property <bool> alert-plan;
+    in property <bool> alert-goals;
+    in property <bool> alert-meetings;
+    in property <bool> log-reminder;
     in property <[WidgetOn]> widgets;
     in property <bool> locked;
     in property <bool> show-done;
@@ -1158,7 +1165,11 @@ export component SettingsWindow inherits Window {
                         WinToggle { on: root.show-done; accent: root.accent; clicked => { root.act("done"); } }
                     }
                     SettingRow {
-                        title: Lang.t("Виджетүүдийг цэгцлэх", "Arrange widgets"); desc: Lang.t("Баруун дээд буланд эгнүүлж тавина", "Lines them up in the top right corner");
+                        title: Lang.t("Цэгцлэх булан", "Arrange in"); desc: Lang.t("«Цэгцлэх» виджетүүдийг энэ буланд эгнүүлнэ", "Arrange lines the widgets up in this corner");
+                        ComboBox { width: 230px; model: [Lang.t("Баруун дээд", "Top right"), Lang.t("Зүүн дээд", "Top left"), Lang.t("Баруун доод", "Bottom right"), Lang.t("Зүүн доод", "Bottom left")]; current-index <=> root.corner-index; selected => { root.pick("corner", self.current-index); } }
+                    }
+                    SettingRow {
+                        title: Lang.t("Виджетүүдийг цэгцлэх", "Arrange widgets"); desc: Lang.t("Сонгосон буланд эгнүүлж тавина", "Lines them up in the chosen corner");
                         Button { text: Lang.t("Цэгцлэх", "Arrange"); clicked => { root.act("arrange"); } }
                     }
                 }
@@ -1170,8 +1181,35 @@ export component SettingsWindow inherits Window {
                         ComboBox { width: 230px; model: [Lang.t("2 минут тутам", "Every 2 minutes"), Lang.t("5 минут тутам", "Every 5 minutes"), Lang.t("10 минут тутам", "Every 10 minutes"), Lang.t("15 минут тутам", "Every 15 minutes")]; current-index <=> root.every-index; selected => { root.pick("every", self.current-index); } }
                     }
                     SettingRow {
-                        icon: "\u{EA8F}"; title: Lang.t("Мэдэгдэл гаргах", "Pop-up alerts"); desc: Lang.t("Шинэ мэдэгдэл ирэхэд, хурал эхлэхээс 10 минутын өмнө", "When a message arrives, and 10 minutes before a meeting");
+                        icon: "\u{EA8F}"; title: Lang.t("Мэдэгдэл гаргах", "Pop-up alerts"); desc: Lang.t("Windows-ийн мэдэгдлээр ирнэ", "Shown as Windows notifications");
                         WinToggle { on: root.alerts; accent: root.accent; clicked => { root.act("alerts"); } }
+                    }
+                    if root.alerts: SettingsCard {
+                        VerticalLayout {
+                            for a[k] in [
+                                { id: "alert:messages", name: Lang.t("Шинэ мэдэгдэл, шийдвэр хүлээж буй зүйл", "New messages and decisions waiting"), on: root.alert-messages },
+                                { id: "alert:plan", name: Lang.t("7 хоногийн төлөвлөгөөний төлөв", "Week plan status"), on: root.alert-plan },
+                                { id: "alert:goals", name: Lang.t("Зорилтын төлөв өөрчлөгдөхөд", "A goal's status changes"), on: root.alert-goals },
+                                { id: "alert:meetings", name: Lang.t("Хурлын сануулга", "Meeting reminders"), on: root.alert-meetings },
+                            ]: Rectangle {
+                                min-height: 52px;
+                                Rectangle { y: 0px; height: k == 0 ? 0px : 1px; background: #ECECEC; }
+                                HorizontalLayout {
+                                    padding-left: 52px;
+                                    padding-right: 18px;
+                                    Text { text: a.name; font-size: 14px; color: #1B1B1B; vertical-alignment: center; horizontal-stretch: 1; }
+                                    WinToggle { on: a.on; accent: root.accent; clicked => { root.act(a.id); } }
+                                }
+                            }
+                        }
+                    }
+                    if root.alerts && root.alert-meetings: SettingRow {
+                        icon: "\u{E787}"; title: Lang.t("Хурлаас өмнө сануулах", "Remind before a meeting"); desc: Lang.t("Хурал эхлэхээс хэдэн минутын өмнө", "How long before it starts");
+                        ComboBox { width: 230px; model: [Lang.t("5 минутын өмнө", "5 minutes before"), Lang.t("10 минутын өмнө", "10 minutes before"), Lang.t("15 минутын өмнө", "15 minutes before")]; current-index <=> root.remind-index; selected => { root.pick("remind", self.current-index); } }
+                    }
+                    SettingRow {
+                        icon: "\u{E70F}"; title: Lang.t("Лог бичих сануулга", "Dev log reminder"); desc: Lang.t("Өдөр лог бичээгүй бол «Мэдэгдэл ба лог» дээр сануулна", "Shows a note in Inbox & log when there's no dev log today");
+                        WinToggle { on: root.log-reminder; accent: root.accent; clicked => { root.act("logrem"); } }
                     }
                 }
 

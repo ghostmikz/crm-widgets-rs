@@ -2,6 +2,19 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.4.0 (2026-12-20)
+
+**Хамт олонд:**
+- Ямар мэдэгдэл авахаа сонгоно: шинэ мэдэгдэл, төлөвлөгөөний төлөв, зорилтын төлөв, хурлын сануулга.
+- Хурлаас хэдэн минутын өмнө сануулахаа сонгоно: 5, 10 эсвэл 15.
+- Лог бичих сануулгыг унтрааж болно.
+- Виджетүүдийг аль буланд эгнүүлэхээ сонгоно.
+
+**Repo:**
+- Prefs: alert_messages, alert_plan, alert_goals, alert_meetings, meeting_min, log_reminder, corner (defaults keep today's behaviour).
+- Settings: per-kind alert switches (shown when alerts are on), meeting reminder dropdown, dev log reminder switch, arrange-corner dropdown.
+- arrange() works from any corner; bottom corners stack upward.
+
 ## 0.3.2 (2026-12-20)
 
 **Хамт олонд:**
