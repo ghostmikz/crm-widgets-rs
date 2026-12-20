@@ -2,6 +2,21 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.3.1 (2026-12-20)
+
+**Хамт олонд:**
+- Мэдэгдэл одоо Windows-ийн жинхэнэ мэдэгдлээр ирнэ: мэдэгдлийн төвд үлдэнэ, «Бүү саад бол» горимыг дагана. Хурлын сануулга хаах хүртэл харагдана.
+- Зорилт нээх, дууссан зорилтыг харуулахад виджет зөөлөн томорч, жижгэрнэ.
+- Виджетийг унтрааж асаахад доод булан нь бөөрөнхий хэвээр үлдэнэ.
+- Alt+F4 дарахад виджет хаагдахгүй.
+- Тохиргоо: тунгалаг байдлын дүрс нэмэгдсэн, сонголтууд ижил өргөнтэй, токен солих цонх энгийн болсон.
+
+**Repo:**
+- Alerts are Windows toasts (notify.rs): AUMID CrmWidgets.App registered under HKCU with name and icon; buttons and the toast body open the CRM page by protocol activation; meeting alerts use the reminder scenario. The app's own toast window stays as a fallback.
+- Content height changes animate (changed pref-h -> resize_one); re-shown widgets are set up and re-shaped.
+- Widgets keep their window on a close request (Alt+F4).
+- Settings: opacity icon, 230 px dropdowns; token dialog without the certificate field, worded as a token, centered.
+
 ## 0.3.0 (2026-12-20)
 
 **Хамт олонд:**

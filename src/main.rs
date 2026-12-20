@@ -4,6 +4,7 @@ mod crm;
 mod data;
 mod i18n;
 mod meetings;
+mod notify;
 mod prefs;
 mod themes;
 mod tray;
@@ -409,6 +410,11 @@ fn toast(u: &Ui, head: String, body: String, kind: Alert) {
         return;
     }
     let (dot, action, link) = kind.look();
+    let url = if link.is_empty() { String::new() } else { format!("{}{}", crm::CRM_BASE, link) };
+    match notify::show(&head, &body, &action, &url, matches!(kind, Alert::Meeting)) {
+        Ok(()) => return,
+        Err(e) => log(&format!("Windows notification failed, using the app's own: {e}")),
+    }
     *u.toast_link.borrow_mut() = link.to_string();
     u.toast.set_head(head.into());
     u.toast.set_body(body.into());
@@ -580,6 +586,17 @@ fn show_key_dialog(u: &Ui) {
     u.dialog.set_key(SharedString::new());
     u.dialog.set_has_key(u.dir.join("key.dat").is_file());
     let _ = u.dialog.show();
+    let weak = u.dialog.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(80), move || {
+        if let Some(w) = weak.upgrade() {
+            let wa = win::work_area();
+            let size = w.window().size();
+            w.window().set_position(PhysicalPosition::new(wa.left + (wa.right - wa.left - size.width as i32) / 2, wa.top + (wa.bottom - wa.top - size.height as i32) / 3));
+            if let Some(h) = hwnd_of(w.window()) {
+                win::to_front(h);
+            }
+        }
+    });
 }
 
 fn save(u: &Ui) {
@@ -663,15 +680,30 @@ fn animating(u: &Ui, i: usize) -> bool {
 
 fn sync_sizes(u: &Ui) {
     for i in 0..5 {
-        if animating(u, i) || !visible(u, i) {
-            continue;
-        }
-        let to = target_h(u, i);
-        let w = (320.0 * u.w.window(i).scale_factor()).round() as u32;
-        let shaped = u.hwnds.borrow().get(i).is_none() || u.shaped.borrow()[i] == (w, to);
-        if to > 0 && (u.w.window(i).size().height != to || !shaped) {
-            apply_size(u, i, to);
-        }
+        resize_one(u, i);
+    }
+}
+
+/// Matches a widget's window to its content. Once the widgets are placed, a change of height
+/// (a goal opened, the done list shown, a refresh with more rows) is animated.
+fn resize_one(u: &Ui, i: usize) {
+    if animating(u, i) || !visible(u, i) {
+        return;
+    }
+    let to = target_h(u, i);
+    if to == 0 {
+        return;
+    }
+    let from = u.w.window(i).size().height;
+    let w = (320.0 * u.w.window(i).scale_factor()).round() as u32;
+    let shaped = u.hwnds.borrow().get(i).is_none() || u.shaped.borrow()[i] == (w, to);
+    if from == to && shaped {
+        return;
+    }
+    if u.placed.get() && from.abs_diff(to) > 2 && u.w.window(i).is_visible() {
+        animate_height(i, from, to, |_| {});
+    } else {
+        apply_size(u, i, to);
     }
 }
 
@@ -727,9 +759,13 @@ fn set_visible(u: &Ui, i: usize, on: bool) {
         let weak = Rc::downgrade(&ui().unwrap());
         slint::Timer::single_shot(Duration::from_millis(60), move || {
             if let Some(u) = weak.upgrade() {
-                if u.hwnds.borrow().get(i).map(|h| h.0.is_null()).unwrap_or(true) {
+                // Shown again: the window may be a new one, and its size may have changed while
+                // it was hidden, so set it up and cut its rounded corners again.
+                let now = hwnd_of(u.w.window(i));
+                if u.hwnds.borrow().get(i).map(|h| h.0.is_null() || Some(*h) != now).unwrap_or(true) {
                     setup_window(&u, i);
                 }
+                u.shaped.borrow_mut()[i] = (0, 0);
                 apply_window_prefs(&u);
                 sync_sizes(&u);
                 u.w.set_shown(i, true);
@@ -1078,6 +1114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if install_and_hand_off() {
         return Ok(());
     }
+    notify::register(&settings.data_dir, "CRM виджет");
     if let Some(p) = prefs.ca_path.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
         settings.ca_path = p;
     }
@@ -1188,6 +1225,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // Alt+F4 on a widget would hide it while Settings still shows it on: widgets are only
+    // hidden from Settings, and the app only quits from Exit.
+    for i in 0..5 {
+        u.w.window(i).on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
+    }
     for (i, b) in u.w.bridges().iter().enumerate() {
         b.set_me(i as i32);
         b.on_open(|p| open_crm(&p));
@@ -1214,15 +1256,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 status_menu(&u, i, &line);
             }
         });
+        b.on_resized(move |_| {
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if let Some(u) = ui() {
+                    resize_one(&u, i);
+                }
+            });
+        });
         b.on_menu(move |_| {
             if let Some(u) = ui() {
-                let h = u.hwnds.borrow().get(i).copied();
-                if let (Some(h), Some(t)) = (h, u.tray.borrow().as_ref()) {
-                    use tray_icon::menu::ContextMenu;
-                    unsafe {
-                        t.menu.show_context_menu_for_hwnd(h.0 as isize, None);
-                    }
-                }
+                widget_menu(&u, i);
             }
         });
     }
@@ -1305,6 +1348,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.dialog.invoke_save();
                 } else if action == "toast2" {
                     toast_many(&u, vec![("A".into(), "first".into(), Alert::Message), ("B".into(), "second".into(), Alert::Goal)]);
+                } else if let Some(n) = action.strip_prefix("popup:").and_then(|n| n.parse::<usize>().ok()) {
+                    widget_menu(&u, n);
                 } else if let Some(n) = action.strip_prefix("tab:").and_then(|n| n.parse::<i32>().ok()) {
                     u.settings.set_tab(n);
                 } else if action == "toast" {
@@ -1364,6 +1409,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     slint::run_event_loop_until_quit()?;
     Ok(())
+}
+
+/// The short menu at the cursor, owned by widget `i` (right-click, "⋯").
+fn widget_menu(u: &Ui, i: usize) {
+    let h = u.hwnds.borrow().get(i).copied();
+    if let (Some(h), Some(t)) = (h, u.tray.borrow().as_ref()) {
+        use tray_icon::menu::ContextMenu;
+        unsafe {
+            t.menu.show_context_menu_for_hwnd(h.0 as isize, None);
+        }
+    }
 }
 
 fn hwnd_of(window: &slint::Window) -> Option<HWND> {

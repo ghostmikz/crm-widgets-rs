@@ -33,6 +33,8 @@ export global Bridge {
     callback compact(int);
     callback menu(int);
     callback pick(string);
+    // The widget's content height changed (a row opened, the done list shown, new data).
+    callback resized(int);
     in-out property <int> me;
     public function right(e: PointerEvent) {
         if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
@@ -352,6 +354,7 @@ export component MonthWidget inherits Card {
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
+    changed pref-h => { Bridge.resized(Bridge.me); }
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> head-title: "Сарын зорилт";
@@ -444,6 +447,7 @@ export component TodayWidget inherits Card {
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
+    changed pref-h => { Bridge.resized(Bridge.me); }
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> head-sub;
@@ -514,6 +518,7 @@ export component WeekWidget inherits Card {
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
+    changed pref-h => { Bridge.resized(Bridge.me); }
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> head-sub;
@@ -603,6 +608,7 @@ export component NextWidget inherits Card {
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
+    changed pref-h => { Bridge.resized(Bridge.me); }
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> meeting-title;
@@ -660,6 +666,7 @@ export component PulseWidget inherits Card {
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
+    changed pref-h => { Bridge.resized(Bridge.me); }
     in property <string> stale;
     in property <string> message: "CRM-ээс уншиж байна…";
     in property <string> head-sub;
@@ -711,7 +718,7 @@ export component PulseWidget inherits Card {
 
 
 export component KeyDialog inherits Window {
-    title: Lang.t("CRM виджет: CRM түлхүүр", "CRM widgets: CRM key");
+    title: Lang.t("CRM виджет · CRM токен", "CRM widgets · CRM token");
     icon: @image-url("../assets/icon-64.png");
     width: 440px;
     background: #FFFFFF;
@@ -724,12 +731,9 @@ export component KeyDialog inherits Window {
     VerticalLayout {
         padding: 20px;
         spacing: 6px;
-        Text { text: Lang.t("RetailLocalCRM түлхүүрээ буулгана уу", "Paste your RetailLocalCRM key"); font-weight: 600; font-size: 13px; color: #14213D; }
-        Text { text: Lang.t("rlc_ гэж эхэлнэ. Зөвхөн таны Windows нэвтрэлтэд нууцлагдаж хадгалагдана.", "It starts with rlc_. It is saved encrypted for your Windows login only."); font-size: 12px; color: #6B7689; wrap: word-wrap; }
-        LineEdit { input-type: password; text <=> root.key; }
-        Text { text: Lang.t("Root сертификат (.pem). Хоосон бол програмд суусныг ашиглана.", "Root certificate (.pem). Empty: the built-in one."); font-weight: 600; font-size: 13px; color: #14213D; wrap: word-wrap; }
-        LineEdit { text <=> root.ca-path; }
-        if root.has-key: Text { text: Lang.t("Түлхүүр хадгалагдсан байна. Хоосон орхивол хуучнаараа үлдэнэ.", "A key is already saved. Leave the box empty to keep it."); font-size: 12px; color: #6B7689; wrap: word-wrap; }
+        Text { text: Lang.t("Шинэ CRM токеноо буулгана уу", "Paste your new CRM token"); font-weight: 600; font-size: 14px; color: #1B1B1B; }
+        Text { text: Lang.t("rlc_ гэж эхэлнэ. Токеноо CRM-ийн админаас аваарай. Энэ компьютер дээр нууцлагдаж хадгалагдана.", "It starts with rlc_. Get it from your CRM admin. It is saved encrypted on this computer."); font-size: 12px; color: #5D5D5D; wrap: word-wrap; }
+        LineEdit { input-type: password; placeholder-text: "rlc_..."; text <=> root.key; }
         HorizontalLayout {
             alignment: end;
             spacing: 8px;
@@ -1096,15 +1100,15 @@ export component SettingsWindow inherits Window {
                     }
                     SettingRow {
                         icon: "\u{E8E9}"; title: Lang.t("Хэмжээ", "Size"); desc: Lang.t("Виджет доторх бичиг ба зай", "Text and spacing inside the widgets");
-                        ComboBox { width: 190px; model: [Lang.t("Жижиг (85%)", "Small (85%)"), Lang.t("Дунд (100%)", "Medium (100%)"), Lang.t("Том (120%)", "Large (120%)")]; current-index <=> root.size-index; selected => { root.pick("size", self.current-index); } }
+                        ComboBox { width: 230px; model: [Lang.t("Жижиг (85%)", "Small (85%)"), Lang.t("Дунд (100%)", "Medium (100%)"), Lang.t("Том (120%)", "Large (120%)")]; current-index <=> root.size-index; selected => { root.pick("size", self.current-index); } }
                     }
                     SettingRow {
-                        icon: "\u{E7A1}"; title: Lang.t("Тунгалаг", "Opacity"); desc: Lang.t("Ард нь юу байгаа нь хэр харагдах вэ", "How much of what's behind shows through");
-                        ComboBox { width: 190px; model: ["100%", "90%", "75%"]; current-index <=> root.opacity-index; selected => { root.pick("opacity", self.current-index); } }
+                        icon: "\u{E890}"; title: Lang.t("Тунгалаг", "Opacity"); desc: Lang.t("Ард нь юу байгаа нь хэр харагдах вэ", "How much of what's behind shows through");
+                        ComboBox { width: 230px; model: ["100%", "90%", "75%"]; current-index <=> root.opacity-index; selected => { root.pick("opacity", self.current-index); } }
                     }
                     SettingRow {
                         icon: "\u{ECA5}"; title: Lang.t("Байршил", "Layer"); desc: Lang.t("Бусад цонхтой харьцах байдал", "How the widgets sit with other windows");
-                        ComboBox { width: 220px; model: [Lang.t("Ширээн дээр, цонхны ард", "On the desktop, behind windows"), Lang.t("Энгийн цонх", "Normal window"), Lang.t("Үргэлж дээр", "Always on top")]; current-index <=> root.layer-index; selected => { root.pick("layer", self.current-index); } }
+                        ComboBox { width: 230px; model: [Lang.t("Ширээн дээр, цонхны ард", "On the desktop, behind windows"), Lang.t("Энгийн цонх", "Normal window"), Lang.t("Үргэлж дээр", "Always on top")]; current-index <=> root.layer-index; selected => { root.pick("layer", self.current-index); } }
                     }
                 }
 
@@ -1143,7 +1147,7 @@ export component SettingsWindow inherits Window {
                     spacing: 4px;
                     SettingRow {
                         icon: "\u{E72C}"; title: Lang.t("CRM-ээс шинэчлэх", "Refresh from the CRM"); desc: Lang.t("Хэр олон удаа шинэ мэдээлэл татах вэ", "How often to fetch new data");
-                        ComboBox { width: 190px; model: [Lang.t("2 минут тутам", "Every 2 minutes"), Lang.t("5 минут тутам", "Every 5 minutes"), Lang.t("10 минут тутам", "Every 10 minutes"), Lang.t("15 минут тутам", "Every 15 minutes")]; current-index <=> root.every-index; selected => { root.pick("every", self.current-index); } }
+                        ComboBox { width: 230px; model: [Lang.t("2 минут тутам", "Every 2 minutes"), Lang.t("5 минут тутам", "Every 5 minutes"), Lang.t("10 минут тутам", "Every 10 minutes"), Lang.t("15 минут тутам", "Every 15 minutes")]; current-index <=> root.every-index; selected => { root.pick("every", self.current-index); } }
                     }
                     SettingRow {
                         icon: "\u{EA8F}"; title: Lang.t("Мэдэгдэл гаргах", "Pop-up alerts"); desc: Lang.t("Шинэ мэдэгдэл ирэхэд, хурал эхлэхээс 10 минутын өмнө", "When a message arrives, and 10 minutes before a meeting");
@@ -1155,7 +1159,7 @@ export component SettingsWindow inherits Window {
                     spacing: 4px;
                     SettingRow {
                         icon: "\u{E774}"; title: "Хэл / Language";
-                        ComboBox { width: 190px; model: ["Монгол", "English"]; current-index <=> root.lang-index; selected => { root.pick("lang", self.current-index); } }
+                        ComboBox { width: 230px; model: ["Монгол", "English"]; current-index <=> root.lang-index; selected => { root.pick("lang", self.current-index); } }
                     }
                     SettingRow {
                         icon: "\u{E7E8}"; title: Lang.t("Windows асахад эхлэх", "Start with Windows");
