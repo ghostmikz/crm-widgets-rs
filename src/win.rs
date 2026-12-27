@@ -16,7 +16,7 @@ fn z_order(h: HWND, after: HWND) {
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LocalFree, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND};
 use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
@@ -113,7 +113,8 @@ pub fn work_area() -> RECT {
 
 pub fn setup_widget(h: HWND) {
     unsafe {
-        let pref = DWMWCP_ROUND;
+        // The widgets draw their own rounded corners.
+        let pref = DWMWCP_DONOTROUND;
         let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as _, std::mem::size_of_val(&pref) as u32);
         let p = progman();
         if !p.0.is_null() {
@@ -265,21 +266,6 @@ pub fn system_scale() -> f32 {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         GetDpiForSystem() as f32 / 96.0
-    }
-}
-
-/// Rounded corners as a window region: DWMWCP_ROUND alone leaves these frameless windows square.
-pub fn round_corners(h: HWND, w: i32, ht: i32, radius: i32) {
-    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
-    if h.0.is_null() || unsafe { !IsWindow(Some(h)).as_bool() } {
-        return;
-    }
-    unsafe {
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, ht + 1, radius * 2, radius * 2);
-        // On success the window owns the region; otherwise it is ours to free.
-        if SetWindowRgn(h, Some(rgn), true) == 0 {
-            let _ = DeleteObject(rgn.into());
-        }
     }
 }
 

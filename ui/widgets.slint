@@ -343,18 +343,33 @@ component Card inherits Window {
     max-width: 4000px;
     min-height: 1px;
     max-height: 4000px;
-    background: Theme.bg;
+    background: transparent;
     default-font-family: "Segoe UI";
+    in property <bool> card-shown;
+    in property <bool> card-compact;
+
+    // The window itself is a transparent square; this draws the rounded card with smooth edges.
+    Rectangle {
+        border-radius: 14px;
+        clip: true;
+        opacity: root.card-shown ? 1 : 0;
+        animate opacity { duration: 320ms; easing: ease-out; }
+        // Starts behind the header, so its colour doesn't show at the header's rounded corners.
+        if !root.card-compact: Rectangle { y: 20px; height: parent.height - 20px; background: Theme.bg; }
+        @children
+    }
 }
 
 export component MonthWidget inherits Card {
     title: "CRM: Сарын зорилт";
+    in property <bool> shown;
+    in property <bool> compact;
+    card-shown: root.shown;
+    card-compact: root.compact;
     in property <bool> live-ok: true;
     in property <bool> loading;
-    in property <bool> shown;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
@@ -383,8 +398,6 @@ export component MonthWidget inherits Card {
     in property <string> done-link;
 
     Rectangle {
-        opacity: root.shown ? 1 : 0;
-        animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 0; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
@@ -442,12 +455,14 @@ export component MonthWidget inherits Card {
 
 export component TodayWidget inherits Card {
     title: "CRM: Өнөөдөр";
+    in property <bool> shown;
+    in property <bool> compact;
+    card-shown: root.shown;
+    card-compact: root.compact;
     in property <bool> live-ok: true;
     in property <bool> loading;
-    in property <bool> shown;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
@@ -464,8 +479,6 @@ export component TodayWidget inherits Card {
     in property <[ListRow]> rows;
 
     Rectangle {
-        opacity: root.shown ? 1 : 0;
-        animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 1; icon: "\u{E706}"; title: Lang.t("Өнөөдөр", "Today"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
@@ -513,12 +526,14 @@ export struct DayCol {
 
 export component WeekWidget inherits Card {
     title: "CRM: Энэ долоо хоног";
+    in property <bool> shown;
+    in property <bool> compact;
+    card-shown: root.shown;
+    card-compact: root.compact;
     in property <bool> live-ok: true;
     in property <bool> loading;
-    in property <bool> shown;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
@@ -535,8 +550,6 @@ export component WeekWidget inherits Card {
     in property <string> logged-text;
 
     Rectangle {
-        opacity: root.shown ? 1 : 0;
-        animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 2; icon: "\u{E787}"; title: Lang.t("Энэ долоо хоног", "This week"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
@@ -603,12 +616,14 @@ export component WeekWidget inherits Card {
 
 export component NextWidget inherits Card {
     title: "CRM: Удахгүй";
+    in property <bool> shown;
+    in property <bool> compact;
+    card-shown: root.shown;
+    card-compact: root.compact;
     in property <bool> live-ok: true;
     in property <bool> loading;
-    in property <bool> shown;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
@@ -624,8 +639,6 @@ export component NextWidget inherits Card {
     in property <[ListRow]> later;
 
     Rectangle {
-        opacity: root.shown ? 1 : 0;
-        animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 3; icon: "\u{E823}"; title: Lang.t("Удахгүй", "Up next"); sub: root.countdown-sub != "" ? root.countdown-sub : Lang.t("Хурал", "Meetings"); compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
@@ -661,12 +674,14 @@ export component NextWidget inherits Card {
 
 export component PulseWidget inherits Card {
     title: "CRM: Мэдэгдэл ба лог";
+    in property <bool> shown;
+    in property <bool> compact;
+    card-shown: root.shown;
+    card-compact: root.compact;
     in property <bool> live-ok: true;
     in property <bool> loading;
-    in property <bool> shown;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <bool> compact;
     in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
@@ -681,8 +696,6 @@ export component PulseWidget inherits Card {
     in property <[ListRow]> notes;
 
     Rectangle {
-        opacity: root.shown ? 1 : 0;
-        animate opacity { duration: 320ms; easing: ease-out; }
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
         Header { index: 4; icon: "\u{E715}"; title: Lang.t("Мэдэгдэл ба лог", "Inbox & log"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
@@ -852,7 +865,7 @@ export component Toast inherits Window {
     no-frame: true;
     always-on-top: true;
     width: 360px;
-    background: Theme.bg;
+    background: transparent;
     default-font-family: "Segoe UI";
     in property <string> head;
     in property <bool> shown;
@@ -866,6 +879,8 @@ export component Toast inherits Window {
     max-height: lay.preferred-height;
     TouchArea { clicked => { root.clicked(); } }
     Rectangle {
+        border-radius: 8px;
+        background: Theme.bg;
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
     lay := VerticalLayout {

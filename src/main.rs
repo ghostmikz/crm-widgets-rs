@@ -192,7 +192,6 @@ struct Ui {
     last_h: RefCell<[u32; 5]>,
     dirty: Cell<bool>,
     anims: RefCell<Vec<Option<slint::Timer>>>,
-    shaped: RefCell<[(u32, u32); 5]>,
     work_area: Cell<(i32, i32, i32, i32)>,
     last_tick: Cell<Option<std::time::SystemTime>>,
     day: Cell<u32>,
@@ -437,9 +436,6 @@ fn toast(u: &Ui, head: String, body: String, kind: Alert) {
             let size = t.window().size();
             let gap = (12.0 * t.window().scale_factor()).round() as i32;
             t.window().set_position(PhysicalPosition::new(wa.right - size.width as i32 - gap, wa.bottom - size.height as i32 - gap));
-            if let Some(h) = hwnd_of(t.window()) {
-                win::round_corners(h, size.width as i32, size.height as i32, (8.0 * t.window().scale_factor()).round() as i32);
-            }
             t.set_shown(true);
         }
     });
@@ -680,12 +676,6 @@ fn apply_size(u: &Ui, i: usize, h: u32) {
     if std::env::var_os("CRMW_DEBUG").is_some() {
         log(&format!("size {i} -> {h} (pref {})", u.w.pref_h(i)));
     }
-    if let Some(hwnd) = u.hwnds.borrow().get(i) {
-        if u.shaped.borrow()[i] != (w, h) {
-            win::round_corners(*hwnd, w as i32, h as i32, (14.0 * scale).round() as i32);
-            u.shaped.borrow_mut()[i] = (w, h);
-        }
-    }
 }
 
 fn animating(u: &Ui, i: usize) -> bool {
@@ -708,10 +698,10 @@ fn resize_one(u: &Ui, i: usize) {
     if to == 0 {
         return;
     }
-    let from = u.w.window(i).size().height;
+    let size = u.w.window(i).size();
+    let from = size.height;
     let w = (320.0 * u.w.window(i).scale_factor()).round() as u32;
-    let shaped = u.hwnds.borrow().get(i).is_none() || u.shaped.borrow()[i] == (w, to);
-    if from == to && shaped {
+    if from == to && size.width == w {
         return;
     }
     if u.placed.get() && from.abs_diff(to) > 2 && u.w.window(i).is_visible() {
@@ -774,12 +764,11 @@ fn set_visible(u: &Ui, i: usize, on: bool) {
         slint::Timer::single_shot(Duration::from_millis(60), move || {
             if let Some(u) = weak.upgrade() {
                 // Shown again: the window may be a new one, and its size may have changed while
-                // it was hidden, so set it up and cut its rounded corners again.
+                // it was hidden, so set it up again.
                 let now = hwnd_of(u.w.window(i));
                 if u.hwnds.borrow().get(i).map(|h| h.0.is_null() || Some(*h) != now).unwrap_or(true) {
                     setup_window(&u, i);
                 }
-                u.shaped.borrow_mut()[i] = (0, 0);
                 u.last_h.borrow_mut()[i] = 0;
                 u.last_pos.borrow_mut()[i] = u.w.window(i).position();
                 apply_window_prefs(&u);
@@ -1259,7 +1248,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_h: RefCell::new([0; 5]),
         dirty: Cell::new(false),
         anims: RefCell::new((0..5).map(|_| None).collect()),
-        shaped: RefCell::new([(0, 0); 5]),
         work_area: Cell::new((0, 0, 0, 0)),
         last_tick: Cell::new(None),
         day: Cell::new(0),
@@ -1562,7 +1550,6 @@ fn setup_window(u: &Ui, i: usize) {
     win.with_winit_window(|ww| ww.set_skip_taskbar(true));
     win::setup_widget(h);
     u.hwnds.borrow_mut()[i] = h;
-    u.shaped.borrow_mut()[i] = (0, 0);
     u.last_pos.borrow_mut()[i] = win.position();
     u.last_h.borrow_mut()[i] = win.size().height;
 }

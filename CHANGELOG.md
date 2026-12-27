@@ -2,6 +2,15 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.4.2 (2026-12-27)
+
+**Хамт олонд:**
+- Виджетийн булан гөлгөр болсон, шаталсан ирмэггүй.
+
+**Repo:**
+- Corners: the card draws its own rounded shape on a transparent window. The window region is gone (it can't blend edges), and Windows' own rounding is off for the widgets.
+- The app's own alert popup, used when Windows notifications fail, gets the same corners.
+
 ## 0.4.1 (2026-12-20)
 
 **Хамт олонд:**
