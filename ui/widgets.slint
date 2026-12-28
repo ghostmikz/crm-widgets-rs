@@ -140,6 +140,13 @@ component LoadingLine inherits Rectangle {
     }
 }
 
+// The header's height, shared with the card behind it.
+global Metrics {
+    public pure function header(fold: float) -> length {
+        return 52px - 12px * fold;
+    }
+}
+
 component Header inherits Rectangle {
     in property <int> index;
     in property <string> icon;
@@ -156,7 +163,7 @@ component Header inherits Rectangle {
     // The shrunk bar's value asks for attention (something is waiting).
     in property <bool> compact-hot;
     background: root.live-ok ? Theme.header : #5C6B82;
-    height: 52px - 12px * root.fold;
+    height: Metrics.header(root.fold);
 
     drag := TouchArea {
         pointer-event(e) => {
@@ -396,8 +403,9 @@ component Card inherits Window {
         clip: true;
         opacity: root.card-shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
-        // Starts behind the header, so its colour doesn't show at the header's rounded corners.
-        if root.card-fold < 1: Rectangle { y: 20px; height: parent.height - 20px; background: Theme.bg; }
+        // Starts right below the header, never behind it: while the card fades, each part is
+        // see-through on its own and an overlap shows as a line across the header.
+        if root.card-fold < 1: Rectangle { y: Metrics.header(root.card-fold); height: max(0px, parent.height - self.y); background: Theme.bg; }
         @children
     }
 }

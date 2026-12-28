@@ -22,6 +22,35 @@ use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetS
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Encrypts for this Windows user (DPAPI): only they can read it back, on this PC.
+pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::CryptProtectData;
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptProtectData(&input, PCWSTR::null(), None, None, None, 0, &mut output).ok()?;
+        Some(take_blob(output))
+    }
+}
+
+pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptUnprotectData(&input, None, None, None, None, 0, &mut output).ok()?;
+        Some(take_blob(output))
+    }
+}
+
+/// Copies what Windows returned and frees it.
+unsafe fn take_blob(b: CRYPT_INTEGER_BLOB) -> Vec<u8> {
+    unsafe {
+        let v = if b.pbData.is_null() { Vec::new() } else { std::slice::from_raw_parts(b.pbData, b.cbData as usize).to_vec() };
+        let _ = LocalFree(Some(HLOCAL(b.pbData as _)));
+        v
+    }
+}
+
 pub fn read_key(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let hex: Vec<u8> = raw.bytes().filter(|b| b.is_ascii_hexdigit()).collect();
@@ -29,15 +58,8 @@ pub fn read_key(path: &Path) -> Option<String> {
     if bytes.is_empty() {
         return None;
     }
-    let input = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 };
-    let mut output = CRYPT_INTEGER_BLOB::default();
-    unsafe {
-        CryptUnprotectData(&input, None, None, None, None, 0, &mut output).ok()?;
-        let wide = std::slice::from_raw_parts(output.pbData as *const u16, output.cbData as usize / 2);
-        let s = String::from_utf16_lossy(wide);
-        let _ = LocalFree(Some(HLOCAL(output.pbData as _)));
-        Some(s.trim().to_string())
-    }
+    let wide: Vec<u16> = unprotect(&bytes)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    Some(String::from_utf16_lossy(&wide).trim().to_string())
 }
 
 pub fn class_of(h: HWND) -> String {
@@ -226,22 +248,13 @@ pub fn virtual_screen() -> (i32, i32, i32, i32) {
 }
 
 pub fn write_key(path: &Path, key: &str) -> bool {
-    use windows::Win32::Security::Cryptography::CryptProtectData;
     let wide: Vec<u8> = key.trim().encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
-    let input = CRYPT_INTEGER_BLOB { cbData: wide.len() as u32, pbData: wide.as_ptr() as *mut u8 };
-    let mut output = CRYPT_INTEGER_BLOB::default();
-    unsafe {
-        if CryptProtectData(&input, PCWSTR::null(), None, None, None, 0, &mut output).is_err() {
-            return false;
-        }
-        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let _ = LocalFree(Some(HLOCAL(output.pbData as _)));
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        std::fs::write(path, hex).is_ok()
+    let Some(bytes) = protect(&wide) else { return false };
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
     }
+    std::fs::write(path, hex).is_ok()
 }
 
 pub fn set_opacity(h: HWND, pct: u8) {
@@ -421,4 +434,17 @@ pub fn is_layered(h: HWND) -> bool {
 
 pub fn is_topmost(h: HWND) -> bool {
     unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_survives_being_saved() {
+        let path = std::env::temp_dir().join(format!("crmw-key-test-{}.dat", std::process::id()));
+        assert!(write_key(&path, " rlc_Тест123 \n"));
+        assert_eq!(read_key(&path).as_deref(), Some("rlc_Тест123"));
+        std::fs::remove_file(&path).unwrap();
+    }
 }

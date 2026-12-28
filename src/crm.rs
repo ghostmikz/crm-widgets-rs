@@ -7,6 +7,16 @@ use ureq::Agent;
 
 pub const CRM_BASE: &str = "https://103.50.206.19:9989";
 
+/// Where to send requests: always the CRM, except that a debug build can be pointed at a stand-in
+/// server on this PC (CRMW_TEST_URL=http://127.0.0.1:port).
+fn server() -> String {
+    #[cfg(debug_assertions)]
+    if let Some(u) = std::env::var("CRMW_TEST_URL").ok().filter(|u| u.starts_with("http://127.0.0.1:")) {
+        return u;
+    }
+    CRM_BASE.to_string()
+}
+
 /// The CRM's own root certificate (public part only), so nobody needs the .pem file.
 const BUILT_IN_CA: &[u8] = include_bytes!("../assets/RetailLocalCRM-RootCA.pem");
 
@@ -89,7 +99,7 @@ impl Client {
     fn post(&self, body: &Value) -> Result<String, CrmError> {
         let mut resp = self
             .agent
-            .post(format!("{CRM_BASE}/mcp"))
+            .post(format!("{}/mcp", server()))
             .header("Authorization", &self.auth)
             .header("Accept", "application/json, text/event-stream")
             .header("Content-Type", "application/json")
@@ -108,6 +118,8 @@ impl Client {
         match status {
             200..=299 => Ok(unwrap_sse(&text)),
             401 | 403 => Err(CrmError::Key),
+            // The CRM is being restarted or updated.
+            502..=504 => Err(CrmError::Net(format!("HTTP {status}"))),
             _ => Err(CrmError::Other(format!("HTTP {status}: {}", text.chars().take(200).collect::<String>()))),
         }
     }

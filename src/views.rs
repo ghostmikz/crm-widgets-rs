@@ -111,7 +111,7 @@ pub fn short_name(text: &str) -> String {
     t.to_string()
 }
 
-fn md(iso: &str) -> String {
+pub fn md(iso: &str) -> String {
     NaiveDate::parse_from_str(iso, "%Y-%m-%d")
         .map(|d| if crate::i18n::en() { format!("{} {}", MON_EN[d.month0() as usize], d.day()) } else { format!("{}.{:02}", d.month(), d.day()) })
         .unwrap_or_else(|_| iso.to_string())
@@ -421,8 +421,9 @@ pub fn pulse(ui: &PulseWidget, data: &Data, log_reminder: bool) {
     let inbox_n = inbox.map(|i| num(&i["total"]) as i64).unwrap_or(0);
     let overdue = inbox.map(|i| num(&i["overdueTotal"]) as i64).unwrap_or(0);
     let unread = data.get("notes").map(|n| num(&n["unread"]) as i64).unwrap_or(0);
-    let log_w = data.get("logweek").map(|l| num(&l["total"]) as i64).unwrap_or(0);
-    let log_t = data.get("logtoday").map(|l| num(&l["count"]) as i64).unwrap_or(0);
+    // Unknown is not zero: without an answer from the CRM, say nothing about the logs.
+    let log_w = data.get("logweek").map(|l| num(&l["total"]) as i64);
+    let log_t = data.get("logtoday").map(|l| num(&l["count"]) as i64);
     let waiting = inbox_n + unread + overdue;
     ui.set_compact_sub(if waiting > 0 { crate::tr!("{} хүлээгдэж буй", "{} waiting", waiting) } else { crate::tr!("цэвэр", "all clear") }.into());
     ui.set_compact_hot(waiting > 0);
@@ -443,13 +444,15 @@ pub fn pulse(ui: &PulseWidget, data: &Data, log_reminder: bool) {
     if overdue > 0 {
         items.push(count(BAD, crate::tr!("Хугацаа хэтэрсэн ажил", "Overdue work"), overdue, BAD, "/items?mine=1&overdue=1"));
     }
-    let mut logs = row(if log_w > 0 { GOOD } else { IDLE }, &crate::tr!("Энэ 7 хоногийн лог", "Dev logs this week"), &log_w.to_string(), SUB, TEXT, "/devlog");
-    logs.hollow = log_w == 0;
-    items.push(logs);
+    if let Some(log_w) = log_w {
+        let mut logs = row(if log_w > 0 { GOOD } else { IDLE }, &crate::tr!("Энэ 7 хоногийн лог", "Dev logs this week"), &log_w.to_string(), SUB, TEXT, "/devlog");
+        logs.hollow = log_w == 0;
+        items.push(logs);
+    }
     ui.set_items(model(items));
     let now = Local::now();
     let work = now.weekday().num_days_from_monday() < 5;
-    ui.set_warning(if log_reminder && work && log_t == 0 && now.hour() >= 14 { crate::tr!("Өнөөдөр лог бичээгүй байна", "No dev log today yet") } else { String::new() }.into());
+    ui.set_warning(if log_reminder && work && log_t == Some(0) && now.hour() >= 14 { crate::tr!("Өнөөдөр лог бичээгүй байна", "No dev log today yet") } else { String::new() }.into());
     let notes: Vec<ListRow> = data
         .get("notes")
         .and_then(|n| n["notifications"].as_array())

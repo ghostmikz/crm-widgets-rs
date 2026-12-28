@@ -6,6 +6,7 @@ mod i18n;
 mod meetings;
 mod notify;
 mod prefs;
+mod store;
 mod themes;
 mod tray;
 mod views;
@@ -29,6 +30,9 @@ slint::include_modules!();
 
 struct State {
     data: data::Data,
+    unsaved: data::Unsaved,
+    /// Showing what was saved on disk: nothing read from the CRM yet since the app started.
+    from_disk: bool,
     emp_id: Option<String>,
     last_ok: Option<NaiveDateTime>,
     error: Option<String>,
@@ -124,8 +128,12 @@ pub enum Cmd {
 
 enum Msg {
     Loading,
-    Done(Result<data::Outcome, String>),
-    WriteFailed(String),
+    /// The data, and which token read it (store::key_id).
+    Done(Result<(data::Outcome, String), String>),
+    /// A status change ended: line id, status name, the error if the CRM did not take it.
+    Written(String, String, Option<String>),
+    /// Another token was entered: maybe another person's.
+    NewToken,
 }
 
 const STATUSES: [(&str, &str); 4] = [("done", "D"), ("partial", "P"), ("notdone", "X"), ("notstarted", "N")];
@@ -137,6 +145,11 @@ fn status_name(code: &str) -> String {
         "X" => tr!("Хийгдээгүй", "Not done"),
         _ => tr!("Эхлээгүй", "Not started"),
     }
+}
+
+/// The CRM's one-letter code for a status name.
+fn status_code(name: &str) -> Option<&'static str> {
+    STATUSES.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
 }
 
 /// Today's goal line by id: (date, current status code).
@@ -166,21 +179,15 @@ fn status_menu(u: &Ui, i: usize, line: &str) {
 }
 
 fn set_status(u: &Ui, line: &str, name: &str) {
-    let Some(code) = STATUSES.iter().find(|(n, _)| *n == name).map(|(_, c)| *c) else { return };
+    let Some(code) = status_code(name) else { return };
     let Some((date, current)) = today_line(line) else { return };
     if current == code {
         return;
     }
     // Show it right away; the refresh after the write brings the CRM's own numbers.
     STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        if let Some(days) = s.data.values.get_mut("goals").and_then(|g| g["days"].as_array_mut()) {
-            for l in days.iter_mut().filter(|d| d["date"].as_str() == Some(&date)).flat_map(|d| d["lines"].as_array_mut().into_iter().flatten()) {
-                if views::id_text(&l["id"]) == line {
-                    l["status"] = serde_json::Value::String(code.to_string());
-                }
-            }
-        }
+        let State { data, unsaved, .. } = &mut *s.borrow_mut();
+        unsaved.start(data, &date, line, code);
     });
     render_all();
     let _ = u.refresh_tx.send(Cmd::SetStatus(date, line.to_string(), name.to_string()));
@@ -215,6 +222,8 @@ struct Ui {
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State {
         data: data::Data::default(),
+        unsaved: data::Unsaved::default(),
+        from_disk: false,
         emp_id: None,
         last_ok: None,
         error: None,
@@ -237,16 +246,27 @@ fn error_text(e: &crm::CrmError) -> String {
     }
 }
 
+/// When data was read: the time, with the date if it was not today.
+fn read_time(t: NaiveDateTime) -> String {
+    let hm = t.format("%H:%M");
+    if t.date() == Local::now().date_naive() { hm.to_string() } else { format!("{} {hm}", views::md(&t.format("%Y-%m-%d").to_string())) }
+}
+
 fn render(u: &Ui) {
     let w = &u.w;
     let show_done = u.prefs.borrow().show_done;
     STATE.with(|s| {
         let s = s.borrow();
         let stale_for = |i: usize| -> SharedString {
-            if s.error.is_some() {
+            if s.error.is_some() || s.from_disk {
                 return match s.last_ok {
-                    Some(t) => tr!("Холболтгүй, {}-ны мэдээлэл", "Offline, data from {}", t.format("%H:%M")).into(),
-                    None => SharedString::new(),
+                    // A widget with nothing to show says why in its body instead.
+                    Some(t) if KEYS[i].iter().any(|k| s.data.get(k).is_some()) => match s.error {
+                        Some(_) => tr!("Холболтгүй, {}-ны мэдээлэл", "Offline, data from {}", read_time(t)),
+                        None => tr!("{}-ны мэдээлэл", "Data from {}", read_time(t)),
+                    }
+                    .into(),
+                    _ => SharedString::new(),
                 };
             }
             if KEYS[i].iter().any(|k| s.failed.contains_key(k)) {
@@ -254,9 +274,9 @@ fn render(u: &Ui) {
             }
             SharedString::new()
         };
-        let msg: SharedString = match (&s.error, s.last_ok) {
-            (Some(e), None) => e.clone().into(),
-            _ => tr!("CRM-ээс уншиж байна…", "Loading from the CRM…").into(),
+        let msg: SharedString = match &s.error {
+            Some(e) => e.clone().into(),
+            None => tr!("CRM-ээс уншиж байна…", "Loading from the CRM…").into(),
         };
         let live = s.error.is_none();
         macro_rules! common {
@@ -288,7 +308,7 @@ fn render(u: &Ui) {
             }
             match (&s.error, s.last_ok) {
                 (Some(_), _) => tip += &tr!(" · холболтгүй", " · offline"),
-                (None, Some(t)) => tip += &format!(" · {}", t.format("%H:%M")),
+                (None, Some(t)) => tip += &format!(" · {}", read_time(t)),
                 _ => {}
             }
             t.update(done, items.len(), status, &tip, themes::get(&u.prefs.borrow().theme).header & 0xFFFFFF);
@@ -313,31 +333,59 @@ fn on_msg(m: Msg) {
                 }
                 s.loading = true
             }
-            Msg::Done(Ok(o)) => {
+            Msg::Done(Ok((o, key_id))) => {
+                let now = Local::now().naive_local();
                 s.loading = false;
+                let new_goals = o.data.contains_key("goals");
                 for (k, v) in o.data {
-                    s.data.values.insert(k, v);
+                    s.data.insert(k, v, now);
                 }
                 s.failed = o.failed;
                 s.emp_id = o.emp_id;
-                s.last_ok = Some(Local::now().naive_local());
+                s.last_ok = Some(now);
+                s.from_disk = false;
                 s.error = None;
+                let State { data, unsaved, .. } = &mut *s;
+                if new_goals {
+                    unsaved.refreshed(data);
+                }
+                // With a change still on its way, the refresh after it saves instead.
+                if s.unsaved.is_empty() {
+                    if let Some(u) = ui() {
+                        if !store::save(&u.dir, &key_id, s.emp_id.as_deref(), &s.data, now) {
+                            log("could not save the last data");
+                        }
+                    }
+                }
             }
             Msg::Done(Err(e)) => {
-                log(&format!("refresh: {e}"));
+                // Retries during an outage: one line, not one per try.
+                if s.error.as_ref() != Some(&e) {
+                    log(&format!("refresh: {e}"));
+                }
                 s.loading = false;
                 s.error = Some(e);
             }
-            Msg::WriteFailed(e) => {
-                log(&format!("status change: {e}"));
+            Msg::NewToken => {
+                // Nothing read with the last token may be shown, or saved, as this one's.
+                s.data = data::Data::default();
+                s.unsaved = data::Unsaved::default();
+                s.failed.clear();
+                s.emp_id = None;
+                s.last_ok = None;
+                s.from_disk = false;
+                s.error = None;
+            }
+            Msg::Written(line, name, error) => {
+                let State { data, unsaved, .. } = &mut *s;
+                unsaved.finish(data, &line, if error.is_none() { status_code(&name) } else { None });
                 drop(s);
-                if let Some(u) = ui() {
-                    let alerts = u.prefs.borrow().alerts;
-                    u.prefs.borrow_mut().alerts = true;
-                    toast(&u, tr!("Төлөв өөрчлөгдсөнгүй", "Status not changed"), e, Alert::Error);
-                    u.prefs.borrow_mut().alerts = alerts;
-                }
-                return;
+                let (Some(e), Some(u)) = (error, ui()) else { return };
+                log(&format!("status change: {e}"));
+                let alerts = u.prefs.borrow().alerts;
+                u.prefs.borrow_mut().alerts = true;
+                toast(&u, tr!("Төлөв өөрчлөгдсөнгүй", "Status not changed"), e, Alert::Error);
+                u.prefs.borrow_mut().alerts = alerts;
             }
         }
     });
@@ -1281,6 +1329,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     STATE.with(|s| s.borrow_mut().emp_id = settings.emp_id.clone());
 
     let key = win::read_key(&settings.data_dir.join("key.dat"));
+    let mut key_id = store::key_id(key.as_deref().unwrap_or(""));
+    // Until the CRM answers, show what it said last time.
+    if key.is_some() {
+        if let Some(l) = store::load(&settings.data_dir, &key_id, Local::now().naive_local()) {
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.data = l.data;
+                s.last_ok = Some(l.at);
+                s.from_disk = true;
+                if s.emp_id.is_none() {
+                    s.emp_id = l.emp_id;
+                }
+            });
+        }
+    }
     let mut ca = settings.ca_path.clone();
     let mut emp_id = settings.emp_id.clone();
     std::thread::spawn(move || {
@@ -1298,17 +1361,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None
             }
         };
+        // Refreshes in a row that could not reach the CRM.
+        let mut fails = 0u32;
         loop {
             if let Some(c) = client.as_mut() {
                 send(Msg::Loading);
-                let r = data::fetch_all(c, emp_id.clone()).map_err(|e| error_text(&e));
+                let r = data::fetch_all(c, emp_id.clone());
+                let unreachable = match &r {
+                    Ok(o) => o.cut_off,
+                    Err(e) => matches!(e, crm::CrmError::Net(_)),
+                };
+                fails = if unreachable { fails.saturating_add(1) } else { 0 };
                 if let Ok(o) = &r {
                     emp_id = o.emp_id.clone();
                 }
-                send(Msg::Done(r));
+                send(Msg::Done(r.map(|o| (o, key_id.clone())).map_err(|e| error_text(&e))));
             }
             let mut cmds = Vec::new();
-            if let Ok(c) = rx.recv_timeout(Duration::from_secs(every.load(Ordering::Relaxed) * 60)) {
+            if let Ok(c) = rx.recv_timeout(Duration::from_secs(data::next_try(every.load(Ordering::Relaxed) * 60, fails))) {
                 cmds.push(c);
             }
             while let Ok(c) = rx.try_recv() {
@@ -1318,6 +1388,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match c {
                     Cmd::Key(k, new_ca) => {
                         ca = new_ca;
+                        let id = store::key_id(&k);
+                        if id != key_id && key_id != store::key_id("") {
+                            emp_id = None;
+                            send(Msg::NewToken);
+                        }
+                        key_id = id;
                         client = match crm::Client::new(&ca, &k) {
                             Ok(c) => Some(c),
                             Err(e) => {
@@ -1331,9 +1407,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             Some(c) => c.set_daily_status(&date, &line, &status).map_err(|e| error_text(&e)),
                             None => Err(tr!("CRM түлхүүр алга. Цэс > CRM түлхүүр.", "No CRM key yet. Menu > CRM key.")),
                         };
-                        if let Err(e) = r {
-                            send(Msg::WriteFailed(e));
-                        }
+                        send(Msg::Written(line, status, r.err()));
                     }
                     Cmd::Refresh => {}
                 }
@@ -1466,6 +1540,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(path) = action.strip_prefix("ca=") {
                     u.dialog.set_ca_path(path.into());
                     u.dialog.invoke_save();
+                } else if let Some(key) = action.strip_prefix("key=") {
+                    u.dialog.set_key(key.into());
+                    u.dialog.invoke_save();
                 } else if action == "toast2" {
                     toast_many(&u, vec![("A".into(), "first".into(), Alert::Message), ("B".into(), "second".into(), Alert::Goal)]);
                 } else if let Some(n) = action.strip_prefix("popup:").and_then(|n| n.parse::<usize>().ok()) {
@@ -1488,6 +1565,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if u.day.get() != today {
             let first = u.day.get() == 0;
             u.day.set(today);
+            STATE.with(|s| s.borrow_mut().data.drop_old(Local::now().naive_local()));
             render_all();
             if !first {
                 // A new day (a new week on Monday): the data is yesterday's until refreshed.

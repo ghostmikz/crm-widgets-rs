@@ -2,6 +2,23 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.5.1 (2026-12-28)
+
+**Хамт олонд:**
+- CRM-д холбогдохгүй үед виджет хоосон болохгүй: сүүлд уншсан мэдээллээ цагтай нь харуулна.
+- Холболт сэргэмэгц хурдан шинэчлэгдэнэ.
+- Зорилтын төлөв CRM-д хадгалагдаагүй бол виджет дээр буцаад хуучнаараа болно.
+- Виджет асаах, унтраахад толгой дээр нь гардаг байсан зураас арилсан.
+- Өөр токен оруулахад өмнөх хүний мэдээлэл үлдэхгүй.
+
+**Repo:**
+- Last data: what was read from the CRM is kept in `last-data.dat` (DPAPI, tied to the token) and shown until the CRM answers. Parts that are no longer true are dropped: today's log on a new day, this week's numbers in a new week, anything after 7 days.
+- Retry: after a refresh that could not reach the CRM (HTTP 502 to 504 count too) it tries again in 30 s, then 1, 2 and 4 minutes, never less often than the chosen interval.
+- Goal status: a change the CRM did not take is undone in the widget. It used to stay until the next good refresh.
+- Fade: the card's background starts below the header, not behind it, so no line shows across the header while a widget fades in or out.
+- Another token clears the last one's data and employee id. A dev log count the CRM did not give is unknown, not 0.
+- First tests: `cargo test`. Debug builds can be pointed at a stand-in server with `CRMW_TEST_URL=http://127.0.0.1:port`.
+
 ## 0.5.0 (2026-12-28)
 
 **Хамт олонд:**
