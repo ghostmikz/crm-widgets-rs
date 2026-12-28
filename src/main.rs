@@ -1536,11 +1536,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let action = action.trim().to_string();
             slint::Timer::single_shot(Duration::from_millis(ms), move || {
                 let Some(u) = ui() else { return };
-                log(&format!("test action: {action}"));
+                // A token never goes into the log.
+                log(&format!("test action: {}", if action.starts_with("key=") { "key=(hidden)" } else { &action }));
                 if let Some(path) = action.strip_prefix("ca=") {
                     u.dialog.set_ca_path(path.into());
                     u.dialog.invoke_save();
-                } else if let Some(key) = action.strip_prefix("key=") {
+                } else if let Some(key) = action.strip_prefix("key=").filter(|_| cfg!(debug_assertions)) {
                     u.dialog.set_key(key.into());
                     u.dialog.invoke_save();
                 } else if action == "toast2" {

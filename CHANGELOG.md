@@ -2,6 +2,14 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.5.2 (2026-12-28)
+
+**Хамт олонд:**
+- Аюулгүй байдлын жижиг засвар. Виджетийн ажиллагаа өөрчлөгдөөгүй.
+
+**Repo:**
+- The `key=` test action (`CRMW_TEST_ACTIONS`, new in 0.5.1) wrote the token to error.log. The log now hides it, and the action only works in debug builds. It never ran unless someone set that variable by hand.
+
 ## 0.5.1 (2026-12-28)
 
 **Хамт олонд:**
