@@ -2,6 +2,18 @@
 
 Newest first. Each release gets a short note for coworkers (Mongolian) and one for the repo (English).
 
+## 0.5.0 (2026-12-28)
+
+**Хамт олонд:**
+- Шинэ логотой болсон.
+- Виджет хураагдах, дэлгэгдэх хөдөлгөөн зөөлөн болсон: дүрс, гарчиг үсрэхгүй.
+- Windows харанхуй горимтой үед Тохиргооны сонголт, товчнууд харагдахгүй байсныг зассан.
+
+**Repo:**
+- Settings, token and welcome windows: standard controls use the `fluent-light` style. They followed Windows' dark mode and drew white on the windows' fixed white background.
+- Shrink and expand: one header for both states, driven by a `fold` value (0 open, 1 bar) that moves with the window's height. The two header layouts swapped at the end of the animation, so the icon and title jumped. A click midway turns around from where it is; the easing is gentler (0.28 s).
+- New logo, drawn for the app: `assets/logo.svg`, app.ico (now up to 256 px) and icon-64.png. Inside the windows it is drawn as shapes (`Logo`), sharp at any size. The Fluent "Clipboard Task" icon is gone; the menu icons are still Fluent (MIT).
+
 ## 0.4.2 (2026-12-27)
 
 **Хамт олонд:**

@@ -170,10 +170,9 @@ pub fn month(ui: &MonthWidget, data: &Data, show_done: bool, items_failed: bool)
     let now = Local::now();
     let today = now.date_naive();
     let title = crate::tr!("{}-р сарын зорилт", "{} goals", if crate::i18n::en() { MONTH_EN[today.month0() as usize].to_string() } else { today.month().to_string() });
-    ui.set_head_title(title.clone().into());
+    ui.set_head_title(title.into());
     let left = work_days_left(data, today);
     ui.set_head_sub(crate::tr!("Ажлын {} өдөр үлдсэн", "{} work days left", left).into());
-    ui.set_compact_title(title.into());
     ui.set_compact_sub(SharedString::new());
     let items: Vec<&Value> = data.get("items").and_then(|v| v["items"].as_array()).map(|a| a.iter().collect()).unwrap_or_default();
     if items.is_empty() {
@@ -282,7 +281,6 @@ pub fn today(ui: &TodayWidget, data: &Data) {
     let now = Local::now().date_naive();
     let wd = now.weekday().num_days_from_sunday() as usize;
     ui.set_head_sub(if crate::i18n::en() { format!("{}, {} {}", DAY_EN[wd], MON_EN[now.month0() as usize], now.day()) } else { format!("{}, {}-р сарын {}", DAY_FULL[wd], now.month(), now.day()) }.into());
-    ui.set_compact_title(crate::tr!("Өнөөдөр", "Today").into());
     ui.set_compact_sub(crate::tr!("зорилт алга", "no goals").into());
     let Some(goals) = data.get("goals") else { return };
     let iso = now.format("%Y-%m-%d").to_string();
@@ -342,7 +340,6 @@ pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
     let now = Local::now().date_naive();
     let ws = meetings::week_start(now);
     ui.set_head_sub(format!("{} – {}", md(&ws.format("%Y-%m-%d").to_string()), md(&(ws + Duration::days(4)).format("%Y-%m-%d").to_string())).into());
-    ui.set_compact_title(crate::tr!("Энэ долоо хоног", "This week").into());
     ui.set_compact_sub(SharedString::new());
     if data.get("goals").is_none() && data.get("plan").is_none() {
         return;
@@ -390,7 +387,6 @@ pub fn week(ui: &WeekWidget, data: &Data, emp_id: Option<&str>) {
 }
 
 pub fn next(ui: &NextWidget, data: &Data, emp_id: Option<&str>, remind_min: i64) {
-    ui.set_compact_title(crate::tr!("Удахгүй", "Up next").into());
     ui.set_compact_sub(crate::tr!("хурал алга", "no meetings").into());
     let plans: Vec<&Value> = ["plan", "plannext"].iter().filter_map(|k| data.get(k)).collect();
     if plans.is_empty() {
@@ -428,7 +424,6 @@ pub fn pulse(ui: &PulseWidget, data: &Data, log_reminder: bool) {
     let log_w = data.get("logweek").map(|l| num(&l["total"]) as i64).unwrap_or(0);
     let log_t = data.get("logtoday").map(|l| num(&l["count"]) as i64).unwrap_or(0);
     let waiting = inbox_n + unread + overdue;
-    ui.set_compact_title(crate::tr!("Мэдэгдэл ба лог", "Inbox & log").into());
     ui.set_compact_sub(if waiting > 0 { crate::tr!("{} хүлээгдэж буй", "{} waiting", waiting) } else { crate::tr!("цэвэр", "all clear") }.into());
     ui.set_compact_hot(waiting > 0);
     ui.set_head_sub(if waiting > 0 { crate::tr!("{} зүйл таныг хүлээж байна", "{} things are waiting on you", waiting) } else { crate::tr!("Юу ч хүлээгдээгүй", "Nothing waiting on you") }.into());

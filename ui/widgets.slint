@@ -65,8 +65,37 @@ export struct ListRow {
     open: bool,
 }
 
+// The app's logo (assets/logo.svg) drawn as shapes, so it is sharp at any size. Pictures are only
+// for the window and tray icons. Without the tile it is just the white ring, for a blue background.
+component Logo inherits Rectangle {
+    in property <length> size;
+    in property <bool> tile: true;
+    // One unit of the drawing, which is 64 wide; without the tile only the ring's 41 units show.
+    property <length> u: root.size / (root.tile ? 64 : 41);
+    property <length> off: root.tile ? 0px : -12 * root.u;
+    width: root.size;
+    height: root.size;
+    if root.tile: Rectangle { x: 4 * root.u; y: 4 * root.u; width: 56 * root.u; height: 56 * root.u; border-radius: 16 * root.u; background: #2468F2; }
+    Path {
+        x: root.off;
+        y: root.off;
+        width: 64 * root.u;
+        height: 64 * root.u;
+        viewbox-width: 64;
+        viewbox-height: 64;
+        commands: "M41.6 20.5A15 15 0 1 0 41.6 43.5";
+        stroke: #FFFFFF;
+        stroke-width: 8 * root.u;
+        stroke-line-cap: round;
+    }
+    Rectangle { x: root.off + 42 * root.u; y: root.off + 27 * root.u; width: 10 * root.u; height: 10 * root.u; border-radius: 5 * root.u; background: #FFB21A; }
+}
+
 component IconButton inherits Rectangle {
     in property <string> glyph;
+    // A second glyph the first one turns into: `blend` 0 shows the first, 1 the second.
+    in property <string> glyph-to;
+    in property <float> blend;
     in property <color> tint: Theme.header-sub;
     callback clicked();
     width: 28px;
@@ -79,6 +108,16 @@ component IconButton inherits Rectangle {
         font-family: "Segoe MDL2 Assets";
         font-size: 11px;
         color: root.tint;
+        opacity: max(0, 1 - 2 * root.blend);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.glyph-to;
+        font-family: "Segoe MDL2 Assets";
+        font-size: 11px;
+        color: root.tint;
+        opacity: max(0, 2 * root.blend - 1);
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -110,13 +149,14 @@ component Header inherits Rectangle {
     in property <string> alert;
     in property <bool> live-ok: true;
     in property <bool> loading;
-    in property <bool> compact;
-    in property <string> compact-title;
+    // 0 = open, 1 = shrunk to a bar. The app moves it together with the window's height, and
+    // everything here follows it, so nothing jumps.
+    in property <float> fold;
     in property <string> compact-sub;
     // The shrunk bar's value asks for attention (something is waiting).
     in property <bool> compact-hot;
     background: root.live-ok ? Theme.header : #5C6B82;
-    height: root.compact ? 40px : 52px;
+    height: 52px - 12px * root.fold;
 
     drag := TouchArea {
         pointer-event(e) => {
@@ -140,48 +180,50 @@ component Header inherits Rectangle {
             color: Theme.header-text;
             vertical-alignment: center;
         }
-        if root.compact: HorizontalLayout {
+        Rectangle {
             horizontal-stretch: 1;
-            spacing: 8px;
-            Text {
-                text: root.compact-title;
-                font-size: 13.5px;
-                font-weight: 600;
-                color: Theme.header-text;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-            Text {
-                text: root.live-ok ? root.compact-sub : Lang.t("Холболтгүй", "Offline");
-                font-size: 13px;
-                color: root.compact-hot && root.live-ok ? #FFE2A8 : Theme.header-text.with-alpha(0.88);
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
-        if !root.compact: VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            Text {
+            title-text := Text {
+                x: 0px;
+                y: (parent.height - self.height - (1 - root.fold) * sub-text.height) / 2;
+                width: parent.width - root.fold * (value-text.width + 8px);
+                height: self.preferred-height;
                 text: root.title;
                 font-size: 14px;
                 font-weight: 600;
                 color: Theme.header-text;
                 overflow: elide;
             }
-            Text {
+            // The second line fades out in the first half, the bar's value fades in in the second.
+            sub-text := Text {
+                x: 0px;
+                y: title-text.y + title-text.height;
+                width: parent.width;
+                height: self.preferred-height;
                 text: root.alert != "" ? root.alert : root.sub;
                 font-size: 12px;
                 color: root.live-ok ? Theme.header-sub : #E6EAF1;
                 overflow: elide;
+                opacity: max(0, 1 - 2 * root.fold);
+            }
+            value-text := Text {
+                x: parent.width - self.width;
+                width: min(self.preferred-width, parent.width * 0.6);
+                height: parent.height;
+                text: root.live-ok ? root.compact-sub : Lang.t("Холболтгүй", "Offline");
+                font-size: 13px;
+                color: root.compact-hot && root.live-ok ? #FFE2A8 : Theme.header-text.with-alpha(0.88);
+                vertical-alignment: center;
+                overflow: elide;
+                opacity: max(0, 2 * root.fold - 1);
             }
         }
         VerticalLayout {
             alignment: center;
             HorizontalLayout {
                 IconButton {
-                    glyph: root.compact ? "\u{E70D}" : "\u{E70E}";
+                    glyph: "\u{E70E}";
+                    glyph-to: "\u{E70D}";
+                    blend: root.fold;
                     tint: root.live-ok ? Theme.header-sub : #E6EAF1;
                     clicked => { Bridge.compact(root.index); }
                 }
@@ -193,7 +235,7 @@ component Header inherits Rectangle {
             }
         }
     }
-    if root.loading && !root.compact: LoadingLine { y: parent.height - 2px; width: parent.width; }
+    if root.loading && root.fold < 1: LoadingLine { y: parent.height - 2px; width: parent.width; }
 }
 
 // No data to show: says why, and offers to try again when the CRM could not be reached.
@@ -346,7 +388,7 @@ component Card inherits Window {
     background: transparent;
     default-font-family: "Segoe UI";
     in property <bool> card-shown;
-    in property <bool> card-compact;
+    in property <float> card-fold;
 
     // The window itself is a transparent square; this draws the rounded card with smooth edges.
     Rectangle {
@@ -355,7 +397,7 @@ component Card inherits Window {
         opacity: root.card-shown ? 1 : 0;
         animate opacity { duration: 320ms; easing: ease-out; }
         // Starts behind the header, so its colour doesn't show at the header's rounded corners.
-        if !root.card-compact: Rectangle { y: 20px; height: parent.height - 20px; background: Theme.bg; }
+        if root.card-fold < 1: Rectangle { y: 20px; height: parent.height - 20px; background: Theme.bg; }
         @children
     }
 }
@@ -363,14 +405,14 @@ component Card inherits Window {
 export component MonthWidget inherits Card {
     title: "CRM: Сарын зорилт";
     in property <bool> shown;
-    in property <bool> compact;
+    // See Header.fold.
+    in property <float> fold;
     card-shown: root.shown;
-    card-compact: root.compact;
+    card-fold: root.fold;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
@@ -400,12 +442,11 @@ export component MonthWidget inherits Card {
     Rectangle {
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 0; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
+        Header { index: 0; icon: "\u{E7C1}"; title: root.head-title; sub: root.head-sub; fold: root.fold; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
-            height: root.compact ? 0px : body1.preferred-height;
-            opacity: root.compact ? 0 : 1;
-            animate opacity { duration: 200ms; }
+            height: root.fold >= 1 ? 0px : body1.preferred-height;
+            opacity: 1 - root.fold;
             body1 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
@@ -456,14 +497,14 @@ export component MonthWidget inherits Card {
 export component TodayWidget inherits Card {
     title: "CRM: Өнөөдөр";
     in property <bool> shown;
-    in property <bool> compact;
+    // See Header.fold.
+    in property <float> fold;
     card-shown: root.shown;
-    card-compact: root.compact;
+    card-fold: root.fold;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
@@ -481,12 +522,11 @@ export component TodayWidget inherits Card {
     Rectangle {
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 1; icon: "\u{E706}"; title: Lang.t("Өнөөдөр", "Today"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
+        Header { index: 1; icon: "\u{E706}"; title: Lang.t("Өнөөдөр", "Today"); sub: root.head-sub; fold: root.fold; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
-            height: root.compact ? 0px : body2.preferred-height;
-            opacity: root.compact ? 0 : 1;
-            animate opacity { duration: 200ms; }
+            height: root.fold >= 1 ? 0px : body2.preferred-height;
+            opacity: 1 - root.fold;
             body2 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
@@ -527,14 +567,14 @@ export struct DayCol {
 export component WeekWidget inherits Card {
     title: "CRM: Энэ долоо хоног";
     in property <bool> shown;
-    in property <bool> compact;
+    // See Header.fold.
+    in property <float> fold;
     card-shown: root.shown;
-    card-compact: root.compact;
+    card-fold: root.fold;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
@@ -552,12 +592,11 @@ export component WeekWidget inherits Card {
     Rectangle {
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 2; icon: "\u{E787}"; title: Lang.t("Энэ долоо хоног", "This week"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
+        Header { index: 2; icon: "\u{E787}"; title: Lang.t("Энэ долоо хоног", "This week"); sub: root.head-sub; fold: root.fold; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
-            height: root.compact ? 0px : body3.preferred-height;
-            opacity: root.compact ? 0 : 1;
-            animate opacity { duration: 200ms; }
+            height: root.fold >= 1 ? 0px : body3.preferred-height;
+            opacity: 1 - root.fold;
             body3 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
@@ -617,14 +656,14 @@ export component WeekWidget inherits Card {
 export component NextWidget inherits Card {
     title: "CRM: Удахгүй";
     in property <bool> shown;
-    in property <bool> compact;
+    // See Header.fold.
+    in property <float> fold;
     card-shown: root.shown;
-    card-compact: root.compact;
+    card-fold: root.fold;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
@@ -641,12 +680,11 @@ export component NextWidget inherits Card {
     Rectangle {
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 3; icon: "\u{E823}"; title: Lang.t("Удахгүй", "Up next"); sub: root.countdown-sub != "" ? root.countdown-sub : Lang.t("Хурал", "Meetings"); compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
+        Header { index: 3; icon: "\u{E823}"; title: Lang.t("Удахгүй", "Up next"); sub: root.countdown-sub != "" ? root.countdown-sub : Lang.t("Хурал", "Meetings"); fold: root.fold; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
-            height: root.compact ? 0px : body4.preferred-height;
-            opacity: root.compact ? 0 : 1;
-            animate opacity { duration: 200ms; }
+            height: root.fold >= 1 ? 0px : body4.preferred-height;
+            opacity: 1 - root.fold;
             body4 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
@@ -675,14 +713,14 @@ export component NextWidget inherits Card {
 export component PulseWidget inherits Card {
     title: "CRM: Мэдэгдэл ба лог";
     in property <bool> shown;
-    in property <bool> compact;
+    // See Header.fold.
+    in property <float> fold;
     card-shown: root.shown;
-    card-compact: root.compact;
+    card-fold: root.fold;
     in property <bool> live-ok: true;
     in property <bool> loading;
     in property <bool> on-top;
     always-on-top: root.on-top;
-    in property <string> compact-title;
     in property <string> compact-sub;
     in property <bool> compact-hot;
     out property <length> pref-h: lay.preferred-height;
@@ -698,12 +736,11 @@ export component PulseWidget inherits Card {
     Rectangle {
         TouchArea { pointer-event(e) => { Bridge.right(e); } }
     lay := VerticalLayout {
-        Header { index: 4; icon: "\u{E715}"; title: Lang.t("Мэдэгдэл ба лог", "Inbox & log"); sub: root.head-sub; compact: root.compact; compact-title: root.compact-title; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
+        Header { index: 4; icon: "\u{E715}"; title: Lang.t("Мэдэгдэл ба лог", "Inbox & log"); sub: root.head-sub; fold: root.fold; compact-sub: root.compact-sub; compact-hot: root.compact-hot; alert: root.stale; live-ok: root.live-ok; loading: root.loading; }
         Rectangle {
             clip: true;
-            height: root.compact ? 0px : body5.preferred-height;
-            opacity: root.compact ? 0 : 1;
-            animate opacity { duration: 200ms; }
+            height: root.fold >= 1 ? 0px : body5.preferred-height;
+            opacity: 1 - root.fold;
             body5 := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
@@ -800,7 +837,7 @@ export component Welcome inherits Window {
                 padding-left: 22px;
                 spacing: 12px;
                 alignment: start;
-                Text { text: "\u{F0E2}"; font-family: "Segoe MDL2 Assets"; font-size: 18px; color: #FFFFFF; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Logo { size: 26px; tile: false; } }
                 VerticalLayout {
                     alignment: center;
                     Text { text: Lang.t("CRM виджет", "CRM widgets"); font-size: 15px; font-weight: 600; color: #FFFFFF; }
@@ -891,7 +928,7 @@ export component Toast inherits Window {
         spacing: 8px;
         HorizontalLayout {
             spacing: 8px;
-            Image { source: @image-url("../assets/icon-64.png"); width: 14px; height: 14px; y: 6px; }
+            Logo { size: 14px; y: 6px; }
             Text { text: Lang.t("CRM виджет", "CRM widgets"); font-size: 12px; color: Theme.sub; vertical-alignment: center; horizontal-stretch: 1; }
             Text { text: root.when; font-size: 12px; color: Theme.sub; vertical-alignment: center; }
             Rectangle {
@@ -1260,7 +1297,7 @@ export component SettingsWindow inherits Window {
                             padding: 18px;
                             spacing: 16px;
                             alignment: start;
-                            Image { source: @image-url("../assets/icon-64.png"); width: 40px; height: 40px; }
+                            Logo { size: 40px; }
                             VerticalLayout {
                                 alignment: center;
                                 Text { text: Lang.t("CRM виджет", "CRM widgets"); font-size: 14px; font-weight: 600; color: #1B1B1B; }

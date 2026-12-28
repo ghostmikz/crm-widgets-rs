@@ -1,0 +1,6 @@
+<!-- The app's logo: a C for CRM as a progress ring. app.ico and icon-64.png are drawn from this file; Logo in ui/widgets.slint draws the same shapes. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#2468F2"/>
+  <path d="M41.6 20.5A15 15 0 1 0 41.6 43.5" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="47" cy="32" r="5" fill="#FFB21A"/>
+</svg>

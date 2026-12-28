@@ -83,14 +83,29 @@ impl Widgets {
         self.pulse.set_on_top(v);
     }
 
-    fn set_compact(&self, i: usize, c: bool) {
+    /// How far a widget is shrunk: 0 open, 1 a bar, in between while it animates.
+    fn fold(&self, i: usize) -> f32 {
         match i {
-            0 => self.month.set_compact(c),
-            1 => self.today.set_compact(c),
-            2 => self.week.set_compact(c),
-            3 => self.next.set_compact(c),
-            _ => self.pulse.set_compact(c),
+            0 => self.month.get_fold(),
+            1 => self.today.get_fold(),
+            2 => self.week.get_fold(),
+            3 => self.next.get_fold(),
+            _ => self.pulse.get_fold(),
         }
+    }
+
+    fn set_fold(&self, i: usize, f: f32) {
+        match i {
+            0 => self.month.set_fold(f),
+            1 => self.today.set_fold(f),
+            2 => self.week.set_fold(f),
+            3 => self.next.set_fold(f),
+            _ => self.pulse.set_fold(f),
+        }
+    }
+
+    fn set_compact(&self, i: usize, c: bool) {
+        self.set_fold(i, if c { 1.0 } else { 0.0 });
     }
 
     fn bridges(&self) -> [Bridge<'_>; 5] {
@@ -705,26 +720,30 @@ fn resize_one(u: &Ui, i: usize) {
         return;
     }
     if u.placed.get() && from.abs_diff(to) > 2 && u.w.window(i).is_visible() {
-        animate_height(i, from, to, |_| {});
+        animate_height(i, from, to, None);
     } else {
         apply_size(u, i, to);
     }
 }
 
-fn animate_height(i: usize, from: u32, to: u32, done: impl Fn(&Ui) + 'static) {
+/// Moves a widget's height, and with `fold` (from, to) its header along with it.
+fn animate_height(i: usize, from: u32, to: u32, fold: Option<(f32, f32)>) {
     let Some(u) = ui() else { return };
     let start = std::time::Instant::now();
     let timer = slint::Timer::default();
     let weak = Rc::downgrade(&u);
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(12), move || {
         let Some(u) = weak.upgrade() else { return };
-        let t = (start.elapsed().as_secs_f32() / 0.26).min(1.0);
-        let e = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+        let t = (start.elapsed().as_secs_f32() / 0.28).min(1.0);
+        // Eases in and out gently: a steeper curve skips too many pixels per frame midway.
+        let e = t * t * (3.0 - 2.0 * t);
         let h = (from as f32 + (to as f32 - from as f32) * e).round() as u32;
+        if let Some((a, b)) = fold {
+            u.w.set_fold(i, if t >= 1.0 { b } else { a + (b - a) * e });
+        }
         apply_size(&u, i, h.max(1));
         track_moves(&u);
         if t >= 1.0 {
-            done(&u);
             let t = u.anims.borrow_mut()[i].take();
             drop(t);
             apply_size(&u, i, target_h(&u, i));
@@ -741,17 +760,12 @@ fn toggle_compact(u: &Ui, i: usize, value: Option<bool>) {
     }
     u.prefs.borrow_mut().widget(i).compact = c;
     u.dirty.set(true);
-    let from = u.w.window(i).size().height;
-    if c {
-        u.w.set_compact(i, true);
-        let to = target_h(u, i);
-        u.w.set_compact(i, false);
-        animate_height(i, from, to, move |u| u.w.set_compact(i, true));
-    } else {
-        u.w.set_compact(i, false);
-        let to = target_h(u, i);
-        animate_height(i, from, to, |_| {});
-    }
+    // Starts from wherever it is now, so a click halfway through turns around smoothly.
+    let (from, at) = (u.w.window(i).size().height, u.w.fold(i));
+    u.w.set_compact(i, c);
+    let (to, end) = (target_h(u, i), u.w.fold(i));
+    u.w.set_fold(i, at);
+    animate_height(i, from, to, Some((at, end)));
 }
 
 fn set_visible(u: &Ui, i: usize, on: bool) {

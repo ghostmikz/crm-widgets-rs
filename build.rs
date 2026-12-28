@@ -1,5 +1,8 @@
 fn main() {
-    slint_build::compile("ui/widgets.slint").unwrap();
+    // The windows with standard controls (settings, token, welcome) have fixed light colours, so
+    // the controls must be light too: "fluent" follows Windows' dark mode and draws them white on white.
+    let config = slint_build::CompilerConfiguration::new().with_style("fluent-light".into());
+    slint_build::compile_with_config("ui/widgets.slint", config).unwrap();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/app.ico");
